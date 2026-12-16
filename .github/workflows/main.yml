@@ -1,4 +1,4 @@
-name: Build CS 1.6 / Source Mobile APK
+name: Build Vector Squad (Godot) APK
 
 on:
   push:
@@ -21,1203 +21,1769 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Set up Gradle 8.5
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.5'
-
-      - name: Create Android project structure
+      - name: Install Android SDK packages
         run: |
-          mkdir -p app/src/main/java/com/cs/mobile
-          mkdir -p app/src/main/assets
-          mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
-          mkdir -p web-src
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "build-tools;34.0.0" "platforms;android-34" "cmdline-tools;latest"
 
-      - name: Generate Gradle configuration
+      - name: Install Godot 4.3 and export templates
         run: |
-          cat << 'EOF' > settings.gradle
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "CSMobile"
-          include ':app'
-          EOF
+          GV=4.3-stable
+          wget -q "https://github.com/godotengine/godot/releases/download/$GV/Godot_v$GV""_linux.x86_64.zip"
+          wget -q "https://github.com/godotengine/godot/releases/download/$GV/Godot_v$GV""_export_templates.tpz"
+          unzip -q "Godot_v$GV""_linux.x86_64.zip"
+          sudo mv "Godot_v$GV""_linux.x86_64" /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q "Godot_v$GV""_export_templates.tpz" -d tpl
+          mv tpl/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          godot --version
 
-          cat << 'EOF' > build.gradle
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
-          }
-          EOF
-
-          cat << 'EOF' > gradle.properties
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.enableJetifier=true
-          EOF
-
-          cat << 'EOF' > app/build.gradle
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
-          }
-
-          android {
-              namespace 'com.cs.mobile'
-              compileSdk 34
-
-              defaultConfig {
-                  applicationId "com.cs.mobile"
-                  minSdk 24
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.6"
-              }
-
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-          }
-
-          dependencies {
-              implementation 'androidx.core:core-ktx:1.12.0'
-              implementation 'androidx.appcompat:appcompat:1.6.1'
-              implementation 'androidx.webkit:webkit:1.10.0'
-          }
-          EOF
-
-      - name: Generate AndroidManifest, Resources, and Kotlin MainActivity
+      - name: Configure Android export (debug keystore + editor settings)
         run: |
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:allowBackup="true"
-                  android:hardwareAccelerated="true"
-                  android:label="CS Mobile 1.6"
-                  android:theme="@style/Theme.CSMobile">
-                  <activity
-                      android:name=".MainActivity"
-                      android:configChanges="orientation|screenSize|keyboardHidden"
-                      android:exported="true"
-                      android:screenOrientation="sensorLandscape">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
+          keytool -genkey -v -keystore "$HOME/debug.keystore" -alias androiddebugkey \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.config/godot"
+          for f in editor_settings-4.tres editor_settings-4.3.tres; do
+            cat > "$HOME/.config/godot/$f" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
           EOF
+          done
 
-          cat << 'EOF' > app/src/main/res/values/styles.xml
-          <resources>
-              <style name="Theme.CSMobile" parent="Theme.AppCompat.NoActionBar">
-                  <item name="android:windowFullscreen">true</item>
-                  <item name="android:windowContentOverlay">@null</item>
-                  <item name="android:windowBackground">@android:color/black</item>
-              </style>
-          </resources>
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/cs/mobile/MainActivity.kt
-          package com.cs.mobile
-
-          import android.annotation.SuppressLint
-          import android.os.Bundle
-          import android.view.View
-          import android.view.WindowInsets
-          import android.view.WindowInsetsController
-          import android.view.WindowManager
-          import android.webkit.WebResourceRequest
-          import android.webkit.WebResourceResponse
-          import android.webkit.WebSettings
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
-          import androidx.appcompat.app.AppCompatActivity
-          import androidx.webkit.WebViewAssetLoader
-
-          class MainActivity : AppCompatActivity() {
-              private lateinit var webView: WebView
-
-              @SuppressLint("SetJavaScriptEnabled")
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-                  webView = WebView(this)
-                  setContentView(webView)
-                  hideSystemUI()
-
-                  val assetLoader = WebViewAssetLoader.Builder()
-                      .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-                      .build()
-
-                  webView.webViewClient = object : WebViewClient() {
-                      override fun shouldInterceptRequest(
-                          view: WebView,
-                          request: WebResourceRequest
-                      ): WebResourceResponse? {
-                          return assetLoader.shouldInterceptRequest(request.url)
-                      }
-                  }
-
-                  val settings: WebSettings = webView.settings
-                  settings.javaScriptEnabled = true
-                  settings.domStorageEnabled = true
-                  settings.mediaPlaybackRequiresUserGesture = false
-                  settings.useWideViewPort = true
-                  settings.loadWithOverviewMode = true
-
-                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                  webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
-              }
-
-              override fun onWindowFocusChanged(hasFocus: Boolean) {
-                  super.onWindowFocusChanged(hasFocus)
-                  if (hasFocus) hideSystemUI()
-              }
-
-              private fun hideSystemUI() {
-                  if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                      window.insetsController?.let { controller ->
-                          controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                          controller.systemBarsBehavior =
-                              WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                      }
-                  } else {
-                      @Suppress("DEPRECATION")
-                      window.decorView.systemUiVisibility = (
-                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                          or View.SYSTEM_UI_FLAG_FULLSCREEN
-                          or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                          or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                          or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                          or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                      )
-                  }
-              }
-          }
-          EOF
-
-      - name: Generate CS 1.6 / Source WebGL Engine & UI
+      - name: Generate Godot project
         run: |
-          cat << 'EOF' > app/src/main/assets/index.html
-          <!DOCTYPE html>
-          <html lang="ru">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-            <title>CS 1.6 / Source Mobile</title>
-            <style>
-              * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
-              html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, sans-serif; color: #ffb000; }
-              #game-canvas { display: block; width: 100%; height: 100%; }
+          mkdir -p godot-game
+          cat << 'EOF' > godot-game/project.godot
+          ; Engine configuration file.
+          config_version=5
 
-              /* Classic CS 1.6 / Source HUD */
-              #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
-              .hud-panel {
-                background: rgba(15, 20, 15, 0.55);
-                border: 1px solid rgba(255, 176, 0, 0.35);
-                border-radius: 4px;
-                padding: 4px 10px;
-                text-shadow: 1px 1px 2px #000;
-              }
-              #radar-wrap { position: absolute; top: 10px; left: 10px; width: 120px; height: 120px; border-radius: 50%; border: 2px solid rgba(140, 220, 140, 0.65); background: rgba(10, 25, 15, 0.72); overflow: hidden; }
-              #radar { width: 120px; height: 120px; }
-              #timer-box { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); font-size: 18px; font-weight: 700; letter-spacing: 1px; color: #ffd24d; display: flex; gap: 14px; align-items: center; }
-              .score-ct { color: #5ec8ff; }
-              .score-t { color: #ff6b4a; }
-              #killfeed { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 12px; }
-              .kill-item { background: rgba(0, 0, 0, 0.62); padding: 3px 8px; border-radius: 3px; border-right: 2px solid #ffb000; }
+          [application]
 
-              #bottom-left { position: absolute; bottom: 14px; left: 16px; display: flex; gap: 12px; font-size: 24px; font-weight: 800; color: #ffb000; }
-              #bottom-right { position: absolute; bottom: 14px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-              #money-box { font-size: 20px; font-weight: 700; color: #6ee755; }
-              #ammo-box { font-size: 26px; font-weight: 800; color: #ffb000; }
-              #weapon-name { font-size: 12px; color: #d8d8d8; letter-spacing: 1px; text-transform: uppercase; }
+          config/name="Vector Squad"
+          run/main_scene="res://main.tscn"
+          config/features=PackedStringArray("4.3", "GL Compatibility")
+          config/icon="res://icon.svg"
 
-              /* Dynamic Crosshair */
-              #crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; width: 40px; height: 40px; }
-              .ch-line { position: absolute; background: #4cff4c; box-shadow: 0 0 2px #000; }
-              #ch-top { width: 2px; height: 8px; left: 19px; top: 6px; }
-              #ch-bot { width: 2px; height: 8px; left: 19px; bottom: 6px; }
-              #ch-left { height: 2px; width: 8px; top: 19px; left: 6px; }
-              #ch-right { height: 2px; width: 8px; top: 19px; right: 6px; }
-              #hitmarker { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 24px; height: 24px; opacity: 0; pointer-events: none; transition: opacity 0.08s; }
-              #hitmarker::before, #hitmarker::after { content: ''; position: absolute; left: 11px; top: 0; width: 2px; height: 24px; background: #fff; }
-              #hitmarker::before { transform: rotate(45deg); }
-              #hitmarker::after { transform: rotate(-45deg); }
+          [display]
 
-              /* AWP Scope Overlay */
-              #scope-overlay { position: fixed; inset: 0; pointer-events: none; display: none; background: radial-gradient(circle, transparent 34%, #000 35%); }
-              #scope-h { position: absolute; top: 50%; left: 0; right: 0; height: 1px; background: #000; }
-              #scope-v { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #000; }
-              #scope-dot { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; background: red; border-radius: 50%; transform: translate(-50%, -50%); }
+          window/size/viewport_width=1280
+          window/size/viewport_height=720
+          window/handheld/orientation=4
 
-              /* Damage Flash & Banner */
-              #damage-flash { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle, transparent 40%, rgba(220, 20, 20, 0.55) 100%); opacity: 0; transition: opacity 0.15s; }
-              #round-banner { position: fixed; top: 24%; left: 50%; transform: translateX(-50%); font-size: 28px; font-weight: 900; padding: 10px 26px; background: rgba(0, 0, 0, 0.78); border: 2px solid #ffb000; border-radius: 6px; display: none; text-align: center; letter-spacing: 1px; }
+          [input_devices]
 
-              /* Touch Controls */
-              #touch-controls { position: fixed; inset: 0; pointer-events: none; display: none; }
-              #joy-zone { position: absolute; left: 16px; bottom: 68px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 176, 0, 0.35); pointer-events: auto; }
-              #joy-knob { position: absolute; left: 45px; top: 45px; width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 176, 0, 0.65); }
-              #look-zone { position: absolute; left: 32%; right: 0; top: 0; bottom: 0; pointer-events: auto; }
-              .t-btn {
-                position: absolute; pointer-events: auto; border-radius: 50%;
-                background: rgba(20, 24, 20, 0.65); border: 2px solid rgba(255, 176, 0, 0.55);
-                color: #ffd24d; font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center;
-              }
-              .t-btn:active { background: rgba(255, 176, 0, 0.45); transform: scale(0.94); }
-              #btn-fire { right: 24px; bottom: 92px; width: 76px; height: 76px; font-size: 14px; border-color: #ff5533; color: #ff7755; }
-              #btn-scope { right: 112px; bottom: 106px; width: 52px; height: 52px; }
-              #btn-reload { right: 112px; bottom: 168px; width: 48px; height: 48px; }
-              #btn-jump { right: 36px; bottom: 180px; width: 52px; height: 52px; }
-              #btn-crouch { right: 174px; bottom: 86px; width: 46px; height: 46px; }
-              #btn-buy { left: 146px; top: 14px; width: 48px; height: 34px; border-radius: 6px; }
-              #btn-tab { left: 202px; top: 14px; width: 54px; height: 34px; border-radius: 6px; }
-              #btn-switch { right: 24px; top: 82px; width: 64px; height: 36px; border-radius: 6px; }
+          pointing/emulate_mouse_from_touch=false
 
-              /* Menus (Start / Buy / Scoreboard) */
-              .modal { position: fixed; inset: 0; background: rgba(8, 10, 12, 0.88); display: flex; align-items: center; justify-content: center; z-index: 20; }
-              .menu-card { width: 90%; max-width: 560px; background: #1c221c; border: 2px solid #ffb000; border-radius: 8px; padding: 18px; box-shadow: 0 0 30px rgba(0,0,0,0.8); }
-              .menu-title { font-size: 22px; font-weight: 900; margin: 0 0 12px; color: #ffb000; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #444; padding-bottom: 8px; display: flex; justify-content: space-between; }
-              .btn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-              .cs-btn {
-                background: #2b332b; border: 1px solid #6a735f; color: #eee; padding: 10px 12px;
-                border-radius: 4px; font-weight: 700; cursor: pointer; text-align: left; display: flex; justify-content: space-between; align-items: center;
-              }
-              .cs-btn:hover, .cs-btn:active { background: #3f4b3a; border-color: #ffb000; color: #ffb000; }
-              .team-ct { border-color: #4aa8ff; color: #8cd0ff; }
-              .team-t { border-color: #ff6242; color: #ff9c85; }
-              table.sb-table { width: 100%; border-collapse: collapse; font-size: 13px; color: #eee; }
-              table.sb-table th, table.sb-table td { padding: 5px 8px; border-bottom: 1px solid #333; text-align: left; }
-            </style>
-          </head>
-          <body>
-            <canvas id="game-canvas"></canvas>
+          [rendering]
 
-            <div id="hud">
-              <div id="radar-wrap"><canvas id="radar" width="120" height="120"></canvas></div>
-              <div id="timer-box" class="hud-panel">
-                <span class="score-ct" id="ct-score">CT 0</span>
-                <span id="round-timer">01:45</span>
-                <span class="score-t" id="t-score">T 0</span>
-              </div>
-              <div id="killfeed"></div>
-              <div id="bottom-left" class="hud-panel">
-                <span>+ <span id="hp-val">100</span></span>
-                <span style="color:#69c0ff">🛡 <span id="ap-val">100</span></span>
-              </div>
-              <div id="bottom-right" class="hud-panel">
-                <div id="money-box">$ <span id="money-val">800</span></div>
-                <div id="ammo-box"><span id="clip-val">30</span> / <span id="res-val">90</span></div>
-                <div id="weapon-name">AK-47</div>
-              </div>
-              <div id="crosshair">
-                <div class="ch-line" id="ch-top"></div>
-                <div class="ch-line" id="ch-bot"></div>
-                <div class="ch-line" id="ch-left"></div>
-                <div class="ch-line" id="ch-right"></div>
-              </div>
-              <div id="hitmarker"></div>
-            </div>
-
-            <div id="scope-overlay">
-              <div id="scope-h"></div>
-              <div id="scope-v"></div>
-              <div id="scope-dot"></div>
-            </div>
-            <div id="damage-flash"></div>
-            <div id="round-banner"></div>
-
-            <div id="touch-controls">
-              <div id="look-zone"></div>
-              <div id="joy-zone"><div id="joy-knob"></div></div>
-              <div class="t-btn" id="btn-fire">FIRE</div>
-              <div class="t-btn" id="btn-scope">AIM</div>
-              <div class="t-btn" id="btn-reload">R</div>
-              <div class="t-btn" id="btn-jump">JMP</div>
-              <div class="t-btn" id="btn-crouch">CR</div>
-              <div class="t-btn" id="btn-buy">BUY</div>
-              <div class="t-btn" id="btn-tab">TAB</div>
-              <div class="t-btn" id="btn-switch">WEAP</div>
-            </div>
-
-            <!-- Team Select Menu -->
-            <div id="start-menu" class="modal">
-              <div class="menu-card">
-                <div class="menu-title"><span>COUNTER-STRIKE 1.6 / SOURCE MOBILE</span><span>de_dust_arena</span></div>
-                <p style="color:#ccc;font-size:13px;margin:0 0 14px;">Выберите команду для начала боя (4v4 с ботами). Левый стик — движение, правая часть экрана — прицел.</p>
-                <div class="btn-grid">
-                  <button class="cs-btn team-ct" id="join-ct"><span>1. COUNTER-TERRORISTS</span><span>CT</span></button>
-                  <button class="cs-btn team-t" id="join-t"><span>2. TERRORISTS</span><span>T</span></button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Buy Menu -->
-            <div id="buy-menu" class="modal" style="display:none;">
-              <div class="menu-card">
-                <div class="menu-title"><span>BUY MENU</span><span id="buy-money" style="color:#6ee755">$800</span></div>
-                <div class="btn-grid">
-                  <button class="cs-btn" data-buy="deagle"><span>Desert Eagle</span><span>$700</span></button>
-                  <button class="cs-btn" data-buy="m4a1"><span>M4A1 Carbine</span><span>$3100</span></button>
-                  <button class="cs-btn" data-buy="ak47"><span>AK-47 Kalashnikov</span><span>$2700</span></button>
-                  <button class="cs-btn" data-buy="awp"><span>AWP Magnum Sniper</span><span>$4750</span></button>
-                  <button class="cs-btn" data-buy="armor"><span>Kevlar + Helmet</span><span>$1000</span></button>
-                  <button class="cs-btn" id="close-buy" style="justify-content:center;color:#ff6b4a;">Закрыть (B)</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Scoreboard -->
-            <div id="scoreboard" class="modal" style="display:none;">
-              <div class="menu-card">
-                <div class="menu-title"><span>SCOREBOARD</span><span id="sb-close-hint" style="font-size:12px;color:#aaa;">Нажмите TAB для закрытия</span></div>
-                <table class="sb-table" id="sb-table"></table>
-              </div>
-            </div>
-
-            <script src="bundle.js"></script>
-          </body>
-          </html>
+          renderer/rendering_method="gl_compatibility"
+          renderer/rendering_method.mobile="gl_compatibility"
+          textures/vram_compression/import_etc2_astc=true
           EOF
 
-          cat << 'EOF' > web-src/main.js
-          import * as THREE from 'three';
+          cat << 'EOF' > godot-game/main.tscn
+          [gd_scene load_steps=2 format=3]
 
-          // --- PROCEDURAL TEXTURES (CS 1.6 / Source Dust2 Style) ---
-          function makeTex(drawFn, size = 128) {
-            const c = document.createElement('canvas');
-            c.width = c.height = size;
-            const ctx = c.getContext('2d');
-            drawFn(ctx, size);
-            const t = new THREE.CanvasTexture(c);
-            t.wrapS = t.wrapT = THREE.RepeatWrapping;
-            t.magFilter = THREE.LinearFilter;
-            return t;
-          }
+          [ext_resource type="Script" path="res://main.gd" id="1"]
 
-          const sandTex = makeTex((ctx, s) => {
-            ctx.fillStyle = '#c8aa76';
-            ctx.fillRect(0, 0, s, s);
-            for (let i = 0; i < 600; i++) {
-              ctx.fillStyle = Math.random() > 0.5 ? 'rgba(160,130,85,0.28)' : 'rgba(225,200,150,0.25)';
-              ctx.fillRect(Math.random() * s, Math.random() * s, 4, 4);
-            }
-          });
-          sandTex.repeat.set(16, 16);
-
-          const wallTex = makeTex((ctx, s) => {
-            ctx.fillStyle = '#d4b886';
-            ctx.fillRect(0, 0, s, s);
-            ctx.strokeStyle = 'rgba(130,105,65,0.45)';
-            ctx.lineWidth = 2;
-            for (let y = 0; y < s; y += 32) {
-              ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
-              const off = (y / 32) % 2 === 0 ? 0 : 32;
-              for (let x = off; x < s; x += 64) {
-                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 32); ctx.stroke();
-              }
-            }
-          });
-          wallTex.repeat.set(2, 1);
-
-          const crateTex = makeTex((ctx, s) => {
-            ctx.fillStyle = '#8b5e34';
-            ctx.fillRect(0, 0, s, s);
-            ctx.strokeStyle = '#563619';
-            ctx.lineWidth = 8;
-            ctx.strokeRect(4, 4, s - 8, s - 8);
-            ctx.beginPath(); ctx.moveTo(8, 8); ctx.lineTo(s - 8, s - 8); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(s - 8, 8); ctx.lineTo(8, s - 8); ctx.stroke();
-            ctx.lineWidth = 2;
-            for (let y = 16; y < s - 16; y += 16) {
-              ctx.beginPath(); ctx.moveTo(8, y); ctx.lineTo(s - 8, y); ctx.stroke();
-            }
-          });
-
-          // --- WEAPON DEFINITIONS ---
-          const WEAPONS = {
-            knife:  { name: 'Knife',        slot: 2, dmg: 55,  rate: 0.45, clip: 0,  res: 0,  spread: 0.0,   recoil: 0.0,   range: 3.0,  auto: false, speed: 1.15, reload: 0,   price: 0 },
-            deagle: { name: 'Desert Eagle', slot: 1, dmg: 46,  rate: 0.34, clip: 7,  res: 35, spread: 0.015, recoil: 0.055, range: 120,  auto: false, speed: 1.0,  reload: 1.4, price: 700 },
-            ak47:   { name: 'AK-47',        slot: 0, dmg: 36,  rate: 0.10, clip: 30, res: 90, spread: 0.022, recoil: 0.032, range: 140,  auto: true,  speed: 0.92, reload: 1.9, price: 2700 },
-            m4a1:   { name: 'M4A1',         slot: 0, dmg: 32,  rate: 0.09, clip: 30, res: 90, spread: 0.015, recoil: 0.022, range: 140,  auto: true,  speed: 0.95, reload: 1.8, price: 3100 },
-            awp:    { name: 'AWP',          slot: 0, dmg: 115, rate: 1.25, clip: 10, res: 30, spread: 0.002, recoil: 0.09,  range: 200,  auto: false, speed: 0.85, reload: 2.3, price: 4750, scope: true }
-          };
-
-          // --- PROCEDURAL AUDIO ---
-          let audioCtx = null;
-          function ensureAudio() {
-            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-          }
-          function playShotSound(type) {
-            if (!audioCtx) return;
-            const now = audioCtx.currentTime;
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            const noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.14, audioCtx.sampleRate);
-            const data = noiseBuf.getChannelData(0);
-            for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.28));
-            const noise = audioCtx.createBufferSource();
-            noise.buffer = noiseBuf;
-
-            const filter = audioCtx.createBiquadFilter();
-            filter.type = 'bandpass';
-            filter.frequency.value = type === 'awp' ? 420 : type === 'm4a1' ? 1400 : 900;
-
-            gain.gain.setValueAtTime(type === 'awp' ? 0.45 : 0.25, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + (type === 'awp' ? 0.28 : 0.13));
-
-            osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(type === 'awp' ? 110 : type === 'knife' ? 320 : 170, now);
-            osc.frequency.exponentialRampToValueAtTime(35, now + 0.1);
-
-            osc.connect(gain);
-            noise.connect(filter);
-            filter.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(now);
-            noise.start(now);
-            osc.stop(now + 0.14);
-          }
-
-          // --- THREE.JS SCENE SETUP ---
-          const canvas = document.getElementById('game-canvas');
-          const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-          renderer.setSize(window.innerWidth, window.innerHeight);
-
-          const scene = new THREE.Scene();
-          scene.background = new THREE.Color(0x88b4d8);
-          scene.fog = new THREE.Fog(0xc8b89a, 35, 115);
-
-          const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
-          scene.add(camera);
-
-          const hemiLight = new THREE.HemisphereLight(0xfff4dd, 0x6b5a42, 0.95);
-          scene.add(hemiLight);
-          const dirLight = new THREE.DirectionalLight(0xfff0cc, 0.9);
-          dirLight.position.set(30, 55, 25);
-          scene.add(dirLight);
-
-          // Floor
-          const floor = new THREE.Mesh(
-            new THREE.PlaneGeometry(110, 110),
-            new THREE.MeshLambertMaterial({ map: sandTex })
-          );
-          floor.rotation.x = -Math.PI / 2;
-          scene.add(floor);
-
-          // Map Colliders & Geometry (Dust2-inspired symmetric arena)
-          const colliders = [];
-          function addBox(x, y, z, w, h, d, mat) {
-            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-            mesh.position.set(x, y, z);
-            scene.add(mesh);
-            colliders.push({
-              minX: x - w / 2, maxX: x + w / 2,
-              minY: y - h / 2, maxY: y + h / 2,
-              minZ: z - d / 2, maxZ: z + d / 2,
-              x, z, w, d
-            });
-            return mesh;
-          }
-
-          const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
-          const crateMat = new THREE.MeshLambertMaterial({ map: crateTex });
-          const doorMat = new THREE.MeshLambertMaterial({ color: 0x3f4a3c });
-
-          // Outer perimeter walls
-          addBox(0, 4, -50, 100, 8, 2, wallMat);
-          addBox(0, 4, 50, 100, 8, 2, wallMat);
-          addBox(-50, 4, 0, 2, 8, 100, wallMat);
-          addBox(50, 4, 0, 2, 8, 100, wallMat);
-
-          // Mid Double Doors & Walls
-          addBox(-16, 3.5, 0, 20, 7, 2.5, wallMat);
-          addBox(16, 3.5, 0, 20, 7, 2.5, wallMat);
-          addBox(-3.8, 3, 0, 2.2, 6, 1.2, doorMat);
-          addBox(3.8, 3, 0, 2.2, 6, 1.2, doorMat);
-
-          // Bombsite A & B structures + Crates
-          const cratePositions = [
-            [-26, 1.5, -22, 3, 3, 3], [-23, 1.5, -22, 3, 3, 3], [-24.5, 4.5, -22, 3, 3, 3],
-            [26, 1.5, 22, 3, 3, 3],   [23, 1.5, 22, 3, 3, 3],   [24.5, 4.5, 22, 3, 3, 3],
-            [-14, 1.5, 18, 3, 3, 3],  [14, 1.5, -18, 3, 3, 3],
-            [0, 1.5, -14, 4, 3, 2.5], [0, 1.5, 14, 4, 3, 2.5],
-            [-34, 3, 0, 4, 6, 14],    [34, 3, 0, 4, 6, 14],
-            [-20, 1.5, -34, 3, 3, 3], [20, 1.5, 34, 3, 3, 3]
-          ];
-          cratePositions.forEach(([x, y, z, w, h, d]) => addBox(x, y, z, w, h, d, crateMat));
-
-          // --- 3D WEAPON VIEWMODEL ---
-          const weaponGroup = new THREE.Group();
-          camera.add(weaponGroup);
-          let gunRecoilOffset = 0;
-
-          function buildWeaponModel(type) {
-            while (weaponGroup.children.length) weaponGroup.remove(weaponGroup.children[0]);
-            const darkMetal = new THREE.MeshLambertMaterial({ color: 0x22252a });
-            const wood = new THREE.MeshLambertMaterial({ color: 0x7c4824 });
-            const silver = new THREE.MeshLambertMaterial({ color: 0x8d959e });
-
-            if (type === 'knife') {
-              const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.38), silver);
-              blade.position.set(0.24, -0.22, -0.45);
-              blade.rotation.x = 0.25;
-              weaponGroup.add(blade);
-              return;
-            }
-            const body = new THREE.Mesh(
-              new THREE.BoxGeometry(0.08, 0.1, type === 'deagle' ? 0.26 : 0.58),
-              type === 'deagle' ? silver : darkMetal
-            );
-            body.position.set(0.24, -0.22, -0.45);
-            weaponGroup.add(body);
-
-            if (type === 'ak47' || type === 'awp') {
-              const stock = new THREE.Mesh(
-                new THREE.BoxGeometry(0.07, 0.09, 0.24),
-                type === 'ak47' ? wood : new THREE.MeshLambertMaterial({ color: 0x2d4a2b })
-              );
-              stock.position.set(0.24, -0.24, -0.2);
-              weaponGroup.add(stock);
-            }
-            if (type === 'awp') {
-              const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.25, 10), darkMetal);
-              scope.rotation.x = Math.PI / 2;
-              scope.position.set(0.24, -0.14, -0.42);
-              weaponGroup.add(scope);
-            }
-          }
-
-          // --- GAME STATE ---
-          const player = {
-            team: 'CT',
-            pos: new THREE.Vector3(0, 1.7, 38),
-            vel: new THREE.Vector3(),
-            yaw: 0, pitch: 0,
-            hp: 100, armor: 100, money: 800,
-            alive: true, grounded: true, crouch: false,
-            slots: ['m4a1', 'deagle', 'knife'],
-            activeSlot: 0,
-            ammo: {
-              ak47:   { clip: 30, res: 90 },
-              m4a1:   { clip: 30, res: 90 },
-              awp:    { clip: 10, res: 30 },
-              deagle: { clip: 7,  res: 35 },
-              knife:  { clip: 0,  res: 0 }
-            },
-            lastShot: 0, reloadingUntil: 0, scoped: false,
-            kills: 0, deaths: 0
-          };
-
-          let ctScore = 0, tScore = 0, roundTime = 105, roundOver = false, gameStarted = false;
-          const bots = [];
-          const tracers = [];
-
-          function createBotModel(team) {
-            const g = new THREE.Group();
-            const uniform = new THREE.MeshLambertMaterial({ color: team === 'CT' ? 0x2a4f7a : 0x7c5132 });
-            const vest = new THREE.MeshLambertMaterial({ color: 0x1e2420 });
-            const headMat = new THREE.MeshLambertMaterial({ color: 0xdcb492 });
-
-            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.4), uniform);
-            torso.position.y = 1.05;
-            torso.userData = { part: 'body' };
-            g.add(torso);
-
-            const legs = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.65, 0.35), vest);
-            legs.position.y = 0.33;
-            legs.userData = { part: 'body' };
-            g.add(legs);
-
-            const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.38, 0.36), headMat);
-            head.position.y = 1.68;
-            head.userData = { part: 'head' };
-            g.add(head);
-
-            scene.add(g);
-            return g;
-          }
-
-          function spawnBots() {
-            bots.forEach(b => scene.remove(b.mesh));
-            bots.length = 0;
-            const ctNames = ['Seal_Alpha', 'SAS_Ghost', 'GSG9_Viper', 'GIGN_Titan'];
-            const tNames  = ['Phoenix_1', 'Elite_Crew', 'Arctic_Fox', 'Guerilla_X'];
-            for (let i = 0; i < 4; i++) {
-              if (!(player.team === 'CT' && i === 0)) {
-                bots.push({
-                  name: ctNames[i], team: 'CT', hp: 100, alive: true,
-                  mesh: createBotModel('CT'),
-                  pos: new THREE.Vector3(-12 + i * 8, 0, 36 + (i % 2) * 4),
-                  target: new THREE.Vector3(0, 0, 0),
-                  fireCd: Math.random() * 1.5, kills: 0, deaths: 0
-                });
-              }
-              if (!(player.team === 'T' && i === 0)) {
-                bots.push({
-                  name: tNames[i], team: 'T', hp: 100, alive: true,
-                  mesh: createBotModel('T'),
-                  pos: new THREE.Vector3(-12 + i * 8, 0, -36 - (i % 2) * 4),
-                  target: new THREE.Vector3(0, 0, 0),
-                  fireCd: Math.random() * 1.5, kills: 0, deaths: 0
-                });
-              }
-            }
-          }
-
-          function resetRound() {
-            roundOver = false;
-            roundTime = 105;
-            document.getElementById('round-banner').style.display = 'none';
-            player.hp = 100;
-            player.alive = true;
-            player.scoped = false;
-            updateScopeUI();
-            const spawnZ = player.team === 'CT' ? 38 : -38;
-            player.pos.set(0, 1.7, spawnZ);
-            player.yaw = player.team === 'CT' ? 0 : Math.PI;
-            player.pitch = 0;
-            Object.keys(WEAPONS).forEach(k => {
-              player.ammo[k].clip = WEAPONS[k].clip;
-              player.ammo[k].res = WEAPONS[k].res;
-            });
-            bots.forEach((b, idx) => {
-              b.hp = 100;
-              b.alive = true;
-              b.mesh.visible = true;
-              const z = b.team === 'CT' ? 36 : -36;
-              b.pos.set(-14 + (idx % 4) * 9, 0, z);
-              b.mesh.position.copy(b.pos);
-              b.target.set((Math.random() - 0.5) * 40, 0, (Math.random() - 0.5) * 30);
-            });
-          }
-
-          // --- COLLISION & RAYCASTING ---
-          function collidesAt(x, z, r = 0.45) {
-            for (const c of colliders) {
-              if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ && c.minY < 2.2) {
-                return true;
-              }
-            }
-            return false;
-          }
-
-          function addKillFeed(killer, victim, weap, hs) {
-            const kf = document.getElementById('killfeed');
-            const div = document.createElement('div');
-            div.className = 'kill-item';
-            div.innerHTML = `<b>${killer}</b> [${weap}${hs ? ' 💀' : ''}] <b>${victim}</b>`;
-            kf.prepend(div);
-            setTimeout(() => div.remove(), 4500);
-          }
-
-          function spawnTracer(start, end) {
-            const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-            const mat = new THREE.LineBasicMaterial({ color: 0xffe484, transparent: true, opacity: 0.75 });
-            const line = new THREE.Line(geo, mat);
-            scene.add(line);
-            tracers.push({ line, life: 0.08 });
-          }
-
-          function updateScopeUI() {
-            const w = WEAPONS[player.slots[player.activeSlot]];
-            const active = player.scoped && w.scope;
-            camera.fov = active ? 25 : 75;
-            camera.updateProjectionMatrix();
-            document.getElementById('scope-overlay').style.display = active ? 'block' : 'none';
-            document.getElementById('crosshair').style.display = active ? 'none' : 'block';
-            weaponGroup.visible = !active;
-          }
-
-          function firePlayerWeapon() {
-            if (!player.alive || roundOver) return;
-            const now = performance.now() / 1000;
-            if (now < player.reloadingUntil) return;
-            const wKey = player.slots[player.activeSlot];
-            const w = WEAPONS[wKey];
-            if (now - player.lastShot < w.rate) return;
-
-            if (wKey !== 'knife') {
-              if (player.ammo[wKey].clip <= 0) {
-                reloadWeapon();
-                return;
-              }
-              player.ammo[wKey].clip--;
-            }
-
-            player.lastShot = now;
-            ensureAudio();
-            playShotSound(wKey);
-            gunRecoilOffset = wKey === 'awp' ? 0.14 : 0.07;
-
-            const raycaster = new THREE.Raycaster();
-            const spread = player.scoped ? 0.0005 : w.spread;
-            const dir = new THREE.Vector3(
-              (Math.random() - 0.5) * spread,
-              (Math.random() - 0.5) * spread,
-              -1
-            ).normalize().applyQuaternion(camera.quaternion);
-
-            raycaster.set(camera.position, dir);
-            raycaster.far = w.range;
-
-            const targets = [];
-            bots.forEach(b => {
-              if (b.alive && b.team !== player.team) {
-                b.mesh.children.forEach(ch => { ch.userData.bot = b; targets.push(ch); });
-              }
-            });
-
-            const hits = raycaster.intersectObjects(targets, false);
-            const endPoint = camera.position.clone().addScaledVector(dir, 45);
-            if (wKey !== 'knife') {
-              spawnTracer(camera.position.clone().add(new THREE.Vector3(0, -0.1, 0)), hits.length ? hits[0].point : endPoint);
-            }
-
-            if (hits.length > 0) {
-              const hit = hits[0];
-              const b = hit.object.userData.bot;
-              const isHead = hit.object.userData.part === 'head';
-              const dmg = Math.round(w.dmg * (isHead ? 2.4 : 1.0));
-              b.hp -= dmg;
-
-              const hm = document.getElementById('hitmarker');
-              hm.style.opacity = '1';
-              setTimeout(() => hm.style.opacity = '0', 90);
-
-              if (b.hp <= 0) {
-                b.alive = false;
-                b.mesh.visible = false;
-                b.deaths++;
-                player.kills++;
-                player.money = Math.min(16000, player.money + 300 + (isHead ? 150 : 0));
-                addKillFeed('You', b.name, w.name, isHead);
-                checkRoundEnd();
-              }
-            }
-
-            player.pitch = Math.min(Math.PI / 2 - 0.05, player.pitch + w.recoil);
-            if (w.scope && player.scoped) {
-              player.scoped = false;
-              updateScopeUI();
-            }
-          }
-
-          function reloadWeapon() {
-            const wKey = player.slots[player.activeSlot];
-            const w = WEAPONS[wKey];
-            if (wKey === 'knife') return;
-            const a = player.ammo[wKey];
-            if (a.clip >= w.clip || a.res <= 0) return;
-            const now = performance.now() / 1000;
-            if (now < player.reloadingUntil) return;
-            player.reloadingUntil = now + w.reload;
-            setTimeout(() => {
-              const need = w.clip - a.clip;
-              const take = Math.min(need, a.res);
-              a.clip += take;
-              a.res -= take;
-            }, w.reload * 1000);
-          }
-
-          function checkRoundEnd() {
-            if (roundOver) return;
-            const ctAlive = (player.team === 'CT' && player.alive ? 1 : 0) + bots.filter(b => b.team === 'CT' && b.alive).length;
-            const tAlive  = (player.team === 'T' && player.alive ? 1 : 0)  + bots.filter(b => b.team === 'T' && b.alive).length;
-            if (ctAlive === 0 || tAlive === 0) {
-              roundOver = true;
-              const winner = tAlive === 0 ? 'CT' : 'T';
-              if (winner === 'CT') ctScore++; else tScore++;
-              if (winner === player.team) player.money = Math.min(16000, player.money + 1500);
-              else player.money = Math.min(16000, player.money + 900);
-              const banner = document.getElementById('round-banner');
-              banner.textContent = winner === 'CT' ? 'COUNTER-TERRORISTS WIN!' : 'TERRORISTS WIN!';
-              banner.style.color = winner === 'CT' ? '#5ec8ff' : '#ff6b4a';
-              banner.style.display = 'block';
-              setTimeout(resetRound, 3200);
-            }
-          }
-
-          // --- INPUTS (TOUCH + KEYBOARD/MOUSE) ---
-          let joyX = 0, joyY = 0, firing = false;
-          const keys = {};
-
-          const joyZone = document.getElementById('joy-zone');
-          const joyKnob = document.getElementById('joy-knob');
-          let joyId = null;
-
-          joyZone.addEventListener('touchstart', e => {
-            e.preventDefault();
-            joyId = e.changedTouches[0].identifier;
-          });
-          joyZone.addEventListener('touchmove', e => {
-            e.preventDefault();
-            for (const t of e.changedTouches) {
-              if (t.identifier === joyId) {
-                const r = joyZone.getBoundingClientRect();
-                const dx = t.clientX - (r.left + r.width / 2);
-                const dy = t.clientY - (r.top + r.height / 2);
-                const dist = Math.min(45, Math.hypot(dx, dy));
-                const ang = Math.atan2(dy, dx);
-                joyX = (Math.cos(ang) * dist) / 45;
-                joyY = (Math.sin(ang) * dist) / 45;
-                joyKnob.style.transform = `translate(${Math.cos(ang) * dist}px, ${Math.sin(ang) * dist}px)`;
-              }
-            }
-          });
-          const resetJoy = () => { joyId = null; joyX = 0; joyY = 0; joyKnob.style.transform = 'translate(0,0)'; };
-          joyZone.addEventListener('touchend', resetJoy);
-          joyZone.addEventListener('touchcancel', resetJoy);
-
-          let lookId = null, lastLookX = 0, lastLookY = 0;
-          const lookZone = document.getElementById('look-zone');
-          lookZone.addEventListener('touchstart', e => {
-            const t = e.changedTouches[0];
-            lookId = t.identifier;
-            lastLookX = t.clientX;
-            lastLookY = t.clientY;
-          });
-          lookZone.addEventListener('touchmove', e => {
-            for (const t of e.changedTouches) {
-              if (t.identifier === lookId) {
-                const sens = player.scoped ? 0.0022 : 0.0045;
-                player.yaw -= (t.clientX - lastLookX) * sens;
-                player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - (t.clientY - lastLookY) * sens));
-                lastLookX = t.clientX;
-                lastLookY = t.clientY;
-              }
-            }
-          });
-          lookZone.addEventListener('touchend', () => { lookId = null; });
-
-          document.getElementById('btn-fire').addEventListener('touchstart', e => { e.preventDefault(); firing = true; firePlayerWeapon(); });
-          document.getElementById('btn-fire').addEventListener('touchend', () => { firing = false; });
-          document.getElementById('btn-scope').addEventListener('touchstart', e => {
-            e.preventDefault();
-            if (WEAPONS[player.slots[player.activeSlot]].scope) {
-              player.scoped = !player.scoped;
-              updateScopeUI();
-            }
-          });
-          document.getElementById('btn-reload').addEventListener('touchstart', e => { e.preventDefault(); reloadWeapon(); });
-          document.getElementById('btn-jump').addEventListener('touchstart', e => {
-            e.preventDefault();
-            if (player.grounded) { player.vel.y = 6.2; player.grounded = false; }
-          });
-          document.getElementById('btn-crouch').addEventListener('touchstart', e => { e.preventDefault(); player.crouch = !player.crouch; });
-          document.getElementById('btn-switch').addEventListener('touchstart', e => {
-            e.preventDefault();
-            player.activeSlot = (player.activeSlot + 1) % player.slots.length;
-            player.scoped = false;
-            buildWeaponModel(player.slots[player.activeSlot]);
-            updateScopeUI();
-          });
-
-          // Buy & Scoreboard UI
-          const buyMenu = document.getElementById('buy-menu');
-          document.getElementById('btn-buy').addEventListener('click', () => {
-            document.getElementById('buy-money').textContent = '$' + player.money;
-            buyMenu.style.display = buyMenu.style.display === 'none' ? 'flex' : 'none';
-          });
-          document.getElementById('close-buy').addEventListener('click', () => buyMenu.style.display = 'none');
-          document.querySelectorAll('[data-buy]').forEach(btn => {
-            btn.addEventListener('click', () => {
-              const item = btn.dataset.buy;
-              if (item === 'armor') {
-                if (player.money >= 1000) { player.money -= 1000; player.armor = 100; }
-              } else {
-                const w = WEAPONS[item];
-                if (player.money >= w.price) {
-                  player.money -= w.price;
-                  player.slots[w.slot] = item;
-                  player.activeSlot = w.slot;
-                  player.ammo[item].clip = w.clip;
-                  player.ammo[item].res = w.res;
-                  buildWeaponModel(item);
-                  updateScopeUI();
-                }
-              }
-              document.getElementById('buy-money').textContent = '$' + player.money;
-              buyMenu.style.display = 'none';
-            });
-          });
-
-          function renderScoreboard() {
-            const tbl = document.getElementById('sb-table');
-            let html = '<tr><th>Player</th><th>Team</th><th>K</th><th>D</th></tr>';
-            html += `<tr><td><b>You</b></td><td>${player.team}</td><td>${player.kills}</td><td>${player.deaths}</td></tr>`;
-            bots.forEach(b => {
-              html += `<tr><td>${b.name}</td><td style="color:${b.team === 'CT' ? '#5ec8ff' : '#ff6b4a'}">${b.team}</td><td>${b.kills}</td><td>${b.deaths}</td></tr>`;
-            });
-            tbl.innerHTML = html;
-          }
-          const sbModal = document.getElementById('scoreboard');
-          document.getElementById('btn-tab').addEventListener('click', () => {
-            renderScoreboard();
-            sbModal.style.display = sbModal.style.display === 'none' ? 'flex' : 'none';
-          });
-
-          // Keyboard fallback
-          window.addEventListener('keydown', e => {
-            keys[e.code] = true;
-            if (e.code === 'KeyR') reloadWeapon();
-            if (e.code === 'KeyB') document.getElementById('btn-buy').click();
-            if (e.code === 'Tab') { e.preventDefault(); document.getElementById('btn-tab').click(); }
-          });
-          window.addEventListener('keyup', e => keys[e.code] = false);
-
-          // Team Start
-          function startGame(team) {
-            ensureAudio();
-            player.team = team;
-            player.slots[0] = team === 'CT' ? 'm4a1' : 'ak47';
-            buildWeaponModel(player.slots[0]);
-            document.getElementById('start-menu').style.display = 'none';
-            document.getElementById('hud').style.display = 'block';
-            document.getElementById('touch-controls').style.display = 'block';
-            spawnBots();
-            resetRound();
-            gameStarted = true;
-          }
-          document.getElementById('join-ct').addEventListener('click', () => startGame('CT'));
-          document.getElementById('join-t').addEventListener('click', () => startGame('T'));
-
-          // --- MAIN LOOP ---
-          const radarCtx = document.getElementById('radar').getContext('2d');
-          let lastTime = performance.now();
-
-          function animate() {
-            requestAnimationFrame(animate);
-            const now = performance.now();
-            const dt = Math.min(0.05, (now - lastTime) / 1000);
-            lastTime = now;
-
-            if (!gameStarted) { renderer.render(scene, camera); return; }
-
-            // Round timer
-            if (!roundOver) {
-              roundTime -= dt;
-              if (roundTime <= 0) {
-                roundOver = true;
-                ctScore++;
-                document.getElementById('round-banner').textContent = 'TIME EXPIRED - CT WIN!';
-                document.getElementById('round-banner').style.display = 'block';
-                setTimeout(resetRound, 3000);
-              }
-            }
-
-            // Player movement
-            if (player.alive) {
-              const w = WEAPONS[player.slots[player.activeSlot]];
-              if (firing && w.auto) firePlayerWeapon();
-
-              let mx = joyX + (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0);
-              let mz = joyY + (keys['KeyS'] ? 1 : 0) - (keys['KeyW'] ? 1 : 0);
-              const len = Math.hypot(mx, mz);
-              if (len > 1) { mx /= len; mz /= len; }
-
-              const spd = (player.crouch ? 3.8 : 7.0) * w.speed;
-              const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-              const vx = (mx * cos + mz * sin) * spd;
-              const vz = (-mx * sin + mz * cos) * spd;
-
-              const nx = player.pos.x + vx * dt;
-              if (!collidesAt(nx, player.pos.z)) player.pos.x = nx;
-              const nz = player.pos.z + vz * dt;
-              if (!collidesAt(player.pos.x, nz)) player.pos.z = nz;
-
-              if (keys['Space'] && player.grounded) { player.vel.y = 6.2; player.grounded = false; }
-              player.vel.y -= 16 * dt;
-              player.pos.y += player.vel.y * dt;
-              const eyeH = player.crouch ? 1.15 : 1.7;
-              if (player.pos.y <= eyeH) { player.pos.y = eyeH; player.vel.y = 0; player.grounded = true; }
-            }
-
-            camera.position.copy(player.pos);
-            camera.rotation.order = 'YXZ';
-            camera.rotation.y = player.yaw;
-            camera.rotation.x = player.pitch;
-
-            gunRecoilOffset = Math.max(0, gunRecoilOffset - dt * 0.45);
-            weaponGroup.position.z = gunRecoilOffset;
-
-            // Bot AI
-            bots.forEach(b => {
-              if (!b.alive) return;
-              // Find closest enemy
-              let nearest = null, minD = 999;
-              if (player.alive && b.team !== player.team) {
-                const d = b.pos.distanceTo(player.pos);
-                if (d < minD) { minD = d; nearest = { pos: player.pos, isPlayer: true }; }
-              }
-              bots.forEach(o => {
-                if (o.alive && o.team !== b.team) {
-                  const d = b.pos.distanceTo(o.pos);
-                  if (d < minD) { minD = d; nearest = { pos: o.pos, bot: o }; }
-                }
-              });
-
-              const moveTarget = nearest && minD < 28 ? nearest.pos : b.target;
-              const dx = moveTarget.x - b.pos.x, dz = moveTarget.z - b.pos.z;
-              const dist = Math.hypot(dx, dz);
-              if (dist < 2 && (!nearest || minD >= 28)) {
-                b.target.set((Math.random() - 0.5) * 65, 0, (Math.random() - 0.5) * 65);
-              } else if (dist > 6) {
-                const bx = b.pos.x + (dx / dist) * 4.2 * dt;
-                const bz = b.pos.z + (dz / dist) * 4.2 * dt;
-                if (!collidesAt(bx, b.pos.z, 0.5)) b.pos.x = bx;
-                if (!collidesAt(b.pos.x, bz, 0.5)) b.pos.z = bz;
-              }
-              b.mesh.position.copy(b.pos);
-              b.mesh.lookAt(moveTarget.x, 0, moveTarget.z);
-
-              // Bot shooting
-              b.fireCd -= dt;
-              if (nearest && minD < 34 && b.fireCd <= 0 && !roundOver) {
-                b.fireCd = 0.65 + Math.random() * 0.65;
-                // Simple wall occlusion check
-                const dir = nearest.pos.clone().sub(b.pos).setY(0).normalize();
-                let blocked = false;
-                for (let s = 2; s < minD - 1; s += 2) {
-                  if (collidesAt(b.pos.x + dir.x * s, b.pos.z + dir.z * s, 0.2)) { blocked = true; break; }
-                }
-                if (!blocked) {
-                  spawnTracer(b.pos.clone().add(new THREE.Vector3(0, 1.4, 0)), nearest.pos.clone().add(new THREE.Vector3(0, 1.1, 0)));
-                  if (Math.random() < 0.36) {
-                    if (nearest.isPlayer && player.alive) {
-                      const rawDmg = 14;
-                      const absorb = player.armor > 0 ? Math.min(player.armor, 6) : 0;
-                      player.armor -= absorb;
-                      player.hp = Math.max(0, player.hp - (rawDmg - absorb));
-                      const df = document.getElementById('damage-flash');
-                      df.style.opacity = '1';
-                      setTimeout(() => df.style.opacity = '0', 140);
-                      if (player.hp <= 0) {
-                        player.alive = false;
-                        player.deaths++;
-                        b.kills++;
-                        addKillFeed(b.name, 'You', 'AK-47', false);
-                        checkRoundEnd();
-                      }
-                    } else if (nearest.bot && nearest.bot.alive) {
-                      nearest.bot.hp -= 26;
-                      if (nearest.bot.hp <= 0) {
-                        nearest.bot.alive = false;
-                        nearest.bot.mesh.visible = false;
-                        nearest.bot.deaths++;
-                        b.kills++;
-                        addKillFeed(b.name, nearest.bot.name, 'Rifle', false);
-                        checkRoundEnd();
-                      }
-                    }
-                  }
-                }
-              }
-            });
-
-            // Tracers cleanup
-            for (let i = tracers.length - 1; i >= 0; i--) {
-              tracers[i].life -= dt;
-              if (tracers[i].life <= 0) {
-                scene.remove(tracers[i].line);
-                tracers.splice(i, 1);
-              }
-            }
-
-            // Update HUD
-            const wKey = player.slots[player.activeSlot];
-            document.getElementById('hp-val').textContent = player.hp;
-            document.getElementById('ap-val').textContent = player.armor;
-            document.getElementById('money-val').textContent = player.money;
-            document.getElementById('weapon-name').textContent = WEAPONS[wKey].name;
-            document.getElementById('clip-val').textContent = wKey === 'knife' ? '-' : player.ammo[wKey].clip;
-            document.getElementById('res-val').textContent = wKey === 'knife' ? '-' : player.ammo[wKey].res;
-            document.getElementById('ct-score').textContent = 'CT ' + ctScore;
-            document.getElementById('t-score').textContent = 'T ' + tScore;
-            const mins = Math.floor(Math.max(0, roundTime) / 60);
-            const secs = Math.floor(Math.max(0, roundTime) % 60);
-            document.getElementById('round-timer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-
-            // Radar minimap
-            radarCtx.clearRect(0, 0, 120, 120);
-            radarCtx.fillStyle = 'rgba(20, 60, 30, 0.35)';
-            radarCtx.fillRect(0, 0, 120, 120);
-            radarCtx.fillStyle = '#fff';
-            radarCtx.beginPath(); radarCtx.arc(60, 60, 3.5, 0, Math.PI * 2); radarCtx.fill();
-            bots.forEach(b => {
-              if (!b.alive) return;
-              const rx = (b.pos.x - player.pos.x) * 1.1;
-              const rz = (b.pos.z - player.pos.z) * 1.1;
-              const cos = Math.cos(player.yaw), sin = Math.sin(player.yaw);
-              const px = 60 + (rx * cos - rz * sin);
-              const py = 60 + (rx * sin + rz * cos);
-              if (px > 4 && px < 116 && py > 4 && py < 116) {
-                radarCtx.fillStyle = b.team === player.team ? '#4ef542' : '#ff3b3b';
-                radarCtx.beginPath(); radarCtx.arc(px, py, 3, 0, Math.PI * 2); radarCtx.fill();
-              }
-            });
-
-            renderer.render(scene, camera);
-          }
-
-          window.addEventListener('resize', () => {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
-          });
-
-          animate();
+          [node name="Main" type="Node3D"]
+          script = ExtResource("1")
           EOF
 
-      - name: Bundle Three.js game offline with esbuild
-        run: |
-          cd web-src
-          npm init -y
-          npm install three@0.160.0 esbuild@0.20.0
-          npx esbuild main.js --bundle --minify --outfile=../app/src/main/assets/bundle.js
+          cat << 'EOF' > godot-game/icon.svg
+          <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#1c2a1c"/><path d="M24 40 L64 100 L104 40" stroke="#ffb000" stroke-width="14" fill="none"/></svg>
+          EOF
 
-      - name: Build Debug APK with Gradle
+          cat << 'EOF' > godot-game/export_presets.cfg
+          [preset.0]
+
+          name="Android"
+          platform="Android"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path=""
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          gradle_build/export_format=0
+          gradle_build/min_sdk=""
+          gradle_build/target_sdk=""
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          version/code=1
+          version/name="1.0"
+          package/unique_name="com.vector.squad"
+          package/name="Vector Squad"
+          package/signed=true
+          package/app_category=2
+          package/retain_data_on_uninstall=false
+          package/exclude_from_recents=false
+          screen/immersive_mode=true
+          screen/support_small=true
+          screen/support_normal=true
+          screen/support_large=true
+          screen/support_xlarge=true
+          user_data_backup/allow=false
+          EOF
+
+          cat << 'EOF' > godot-game/weapons.gd
+          extends RefCounted
+
+          const LIST = [
+              {"name": "Combat Blade", "slot": 2, "dmg": 55, "rate": 0.45, "clip": 0, "reserve": 0, "spread": 0.0, "recoil": 0.0, "auto": false, "speed": 1.12, "reload": 0.0, "price": 0, "scope": false, "range": 2.6, "sound": 0},
+              {"name": "Fang Pistol", "slot": 1, "dmg": 30, "rate": 0.28, "clip": 12, "reserve": 48, "spread": 0.018, "recoil": 0.012, "auto": false, "speed": 1.0, "reload": 1.3, "price": 0, "scope": false, "range": 120.0, "sound": 1},
+              {"name": "Rook SMG", "slot": 0, "dmg": 21, "rate": 0.075, "clip": 30, "reserve": 120, "spread": 0.035, "recoil": 0.005, "auto": true, "speed": 1.0, "reload": 1.7, "price": 1500, "scope": false, "range": 90.0, "sound": 2},
+              {"name": "Vanguard Rifle", "slot": 0, "dmg": 32, "rate": 0.1, "clip": 30, "reserve": 90, "spread": 0.022, "recoil": 0.008, "auto": true, "speed": 0.92, "reload": 2.0, "price": 2700, "scope": false, "range": 150.0, "sound": 2},
+              {"name": "Longshot", "slot": 0, "dmg": 105, "rate": 1.2, "clip": 8, "reserve": 24, "spread": 0.003, "recoil": 0.02, "auto": false, "speed": 0.82, "reload": 2.4, "price": 4500, "scope": true, "range": 220.0, "sound": 3},
+              {"name": "Hawk Revolver", "slot": 1, "dmg": 52, "rate": 0.5, "clip": 6, "reserve": 30, "spread": 0.012, "recoil": 0.018, "auto": false, "speed": 1.0, "reload": 2.0, "price": 800, "scope": false, "range": 130.0, "sound": 1}
+          ]
+          EOF
+
+          cat << 'EOF' > godot-game/main.gd
+          extends Node3D
+
+          const WPN = preload("res://weapons.gd")
+          const PlayerScript = preload("res://player.gd")
+          const BotScript = preload("res://bot.gd")
+          const HudScript = preload("res://hud.gd")
+
+          var player
+          var bots := []
+          var hud
+          var nav_region: NavigationRegion3D
+          var nav_ready := false
+          var sun: DirectionalLight3D
+          var shadows_on := true
+
+          var state := 0
+          var team := 0
+          var score := [0, 0]
+          var money := 2500
+          var kills := 0
+          var deaths := 0
+          var round_time := 105.0
+          var buy_time := 0.0
+          var round_over := false
+          var next_round_at := 0.0
+          var banner := ""
+          var match_msg := ""
+          var feed := []
+          var time := 0.0
+          var need_reset := false
+
+          var tex_concrete
+          var tex_asphalt
+          var tex_metal
+          var tex_plaster
+          var tex_wood
+          var tracer_mat: StandardMaterial3D
+          var spark_mat: StandardMaterial3D
+          var sfx_streams := []
+          var sfx_pool := []
+          var sfx_idx := [0, 0, 0, 0, 0, 0, 0]
+
+
+          func _ready():
+              randomize()
+              make_textures()
+              build_environment()
+              build_world()
+              build_sounds()
+              tracer_mat = StandardMaterial3D.new()
+              tracer_mat.albedo_color = Color(1.0, 0.9, 0.45)
+              tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+              spark_mat = StandardMaterial3D.new()
+              spark_mat.albedo_color = Color(1.0, 0.8, 0.4)
+              spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+              player = CharacterBody3D.new()
+              player.set_script(PlayerScript)
+              player.main = self
+              add_child(player)
+              player.position = Vector3(0.0, 0.1, 43.0)
+
+              var layer := CanvasLayer.new()
+              add_child(layer)
+              hud = Control.new()
+              hud.set_script(HudScript)
+              hud.main = self
+              layer.add_child(hud)
+
+              nav_region.bake_finished.connect(_on_baked)
+              nav_region.bake_navigation_mesh(true)
+              get_tree().create_timer(10.0).timeout.connect(_force_nav)
+
+
+          func _force_nav():
+              nav_ready = true
+
+
+          func _on_baked():
+              await get_tree().physics_frame
+              await get_tree().physics_frame
+              nav_ready = true
+
+
+          # ------------------------------------------------------------------ TEXTURES
+          func gen_tex(kind: int) -> ImageTexture:
+              var sz := 128
+              var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+              var nz := FastNoiseLite.new()
+              nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+              nz.frequency = 0.05
+              nz.seed = kind * 17 + 3
+              var n2 := FastNoiseLite.new()
+              n2.noise_type = FastNoiseLite.TYPE_SIMPLEX
+              n2.frequency = 0.45
+              n2.seed = kind * 31 + 7
+              for y in sz:
+                  for x in sz:
+                      var a = nz.get_noise_2d(x, y) * 0.5 + 0.5
+                      var b = n2.get_noise_2d(x, y) * 0.5 + 0.5
+                      var c := Color.WHITE
+                      if kind == 0:
+                          var v = 0.62 + a * 0.18 + b * 0.08
+                          if x % 64 < 2 or y % 64 < 2:
+                              v -= 0.18
+                          c = Color(v, v, v * 0.97)
+                      elif kind == 1:
+                          var v = 0.3 + a * 0.1 + b * 0.16
+                          c = Color(v, v, v * 1.03)
+                      elif kind == 2:
+                          var v = 0.8 + b * 0.1 - a * 0.12
+                          if x % 16 < 3:
+                              v -= 0.3
+                          if a > 0.72 and b > 0.5:
+                              c = Color(v * 0.8, v * 0.55, v * 0.4)
+                          else:
+                              c = Color(v, v, v)
+                      elif kind == 3:
+                          var v = 0.72 + a * 0.15 + b * 0.06
+                          if y % 32 < 2:
+                              v -= 0.15
+                          c = Color(v, v * 0.96, v * 0.88)
+                      else:
+                          var v = 0.55 + a * 0.2 + b * 0.1
+                          if y % 21 < 2:
+                              v -= 0.25
+                          c = Color(v, v * 0.7, v * 0.42)
+                      img.set_pixel(x, y, c)
+              img.generate_mipmaps()
+              return ImageTexture.create_from_image(img)
+
+
+          func make_textures():
+              tex_concrete = gen_tex(0)
+              tex_asphalt = gen_tex(1)
+              tex_metal = gen_tex(2)
+              tex_plaster = gen_tex(3)
+              tex_wood = gen_tex(4)
+
+
+          func make_mat(tex, col: Color, scale: float, rough: float = 0.85, metal: float = 0.0) -> StandardMaterial3D:
+              var m := StandardMaterial3D.new()
+              m.albedo_texture = tex
+              m.albedo_color = col
+              m.uv1_triplanar = true
+              m.uv1_world_triplanar = true
+              m.uv1_scale = Vector3(scale, scale, scale)
+              m.roughness = rough
+              m.metallic = metal
+              return m
+
+
+          # ------------------------------------------------------------------ WORLD
+          func build_environment():
+              var env := Environment.new()
+              var sky := Sky.new()
+              var sm := ProceduralSkyMaterial.new()
+              sm.sky_top_color = Color(0.32, 0.5, 0.78)
+              sm.sky_horizon_color = Color(0.7, 0.8, 0.9)
+              sm.ground_horizon_color = Color(0.62, 0.64, 0.66)
+              sm.ground_bottom_color = Color(0.3, 0.3, 0.32)
+              sky.sky_material = sm
+              env.background_mode = Environment.BG_SKY
+              env.sky = sky
+              env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+              env.ambient_light_energy = 0.9
+              env.fog_enabled = true
+              env.fog_light_color = Color(0.7, 0.8, 0.9)
+              env.fog_density = 0.006
+              env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+              var we := WorldEnvironment.new()
+              we.environment = env
+              add_child(we)
+
+              sun = DirectionalLight3D.new()
+              sun.rotation_degrees = Vector3(-52.0, 30.0, 0.0)
+              sun.light_energy = 1.15
+              sun.shadow_enabled = true
+              sun.directional_shadow_max_distance = 45.0
+              add_child(sun)
+
+
+          func toggle_shadows():
+              shadows_on = not shadows_on
+              sun.shadow_enabled = shadows_on
+
+
+          func add_solid(center: Vector3, size: Vector3, m: Material) -> StaticBody3D:
+              var body := StaticBody3D.new()
+              body.position = center
+              body.collision_layer = 1
+              var mi := MeshInstance3D.new()
+              var bm := BoxMesh.new()
+              bm.size = size
+              mi.mesh = bm
+              mi.material_override = m
+              body.add_child(mi)
+              var cs := CollisionShape3D.new()
+              var bs := BoxShape3D.new()
+              bs.size = size
+              cs.shape = bs
+              body.add_child(cs)
+              nav_region.add_child(body)
+              return body
+
+
+          func add_deco(center: Vector3, size: Vector3, m: Material):
+              var mi := MeshInstance3D.new()
+              var bm := BoxMesh.new()
+              bm.size = size
+              mi.mesh = bm
+              mi.material_override = m
+              mi.position = center
+              mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+              add_child(mi)
+
+
+          func solid(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: Material):
+              add_solid(Vector3((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0), Vector3(x1 - x0, y1 - y0, z1 - z0), m)
+
+
+          func mirror(x0: float, z0: float, x1: float, z1: float, h: float, m: Material):
+              solid(x0, 0.0, z0, x1, h, z1, m)
+              solid(-x1, 0.0, -z1, -x0, h, -z0, m)
+
+
+          func add_barrel(pos: Vector3):
+              var body := StaticBody3D.new()
+              body.position = pos + Vector3(0.0, 0.5, 0.0)
+              body.collision_layer = 1
+              var mi := MeshInstance3D.new()
+              var cm := CylinderMesh.new()
+              cm.top_radius = 0.35
+              cm.bottom_radius = 0.35
+              cm.height = 1.0
+              mi.mesh = cm
+              var bm := StandardMaterial3D.new()
+              bm.albedo_color = Color(0.2, 0.35, 0.55) if randf() < 0.5 else Color(0.6, 0.2, 0.15)
+              bm.metallic = 0.5
+              bm.roughness = 0.5
+              mi.material_override = bm
+              body.add_child(mi)
+              var cs := CollisionShape3D.new()
+              var sh := CylinderShape3D.new()
+              sh.radius = 0.35
+              sh.height = 1.0
+              cs.shape = sh
+              body.add_child(cs)
+              nav_region.add_child(body)
+
+
+          func add_crate(pos: Vector3, m: Material):
+              var rb := RigidBody3D.new()
+              rb.position = pos + Vector3(0.0, 0.5, 0.0)
+              rb.mass = 15.0
+              rb.collision_layer = 1
+              rb.collision_mask = 1
+              var mi := MeshInstance3D.new()
+              var bm := BoxMesh.new()
+              bm.size = Vector3(1.0, 1.0, 1.0)
+              mi.mesh = bm
+              mi.material_override = m
+              rb.add_child(mi)
+              var cs := CollisionShape3D.new()
+              var bs := BoxShape3D.new()
+              bs.size = Vector3(1.0, 1.0, 1.0)
+              cs.shape = bs
+              rb.add_child(cs)
+              add_child(rb)
+
+
+          func build_world():
+              nav_region = NavigationRegion3D.new()
+              var nm := NavigationMesh.new()
+              nm.agent_radius = 0.6
+              nm.agent_height = 1.8
+              nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+              nm.geometry_collision_mask = 1
+              nav_region.navigation_mesh = nm
+              add_child(nav_region)
+
+              var floor_mat = make_mat(tex_asphalt, Color(1, 1, 1), 0.3, 0.95)
+              var conc_mat = make_mat(tex_concrete, Color(1, 1, 1), 0.25, 0.9)
+              var wall_mat = make_mat(tex_plaster, Color(0.82, 0.82, 0.86), 0.3, 0.9)
+              var wall2_mat = make_mat(tex_concrete, Color(0.75, 0.73, 0.7), 0.25, 0.9)
+              var wood_mat = make_mat(tex_wood, Color(1, 1, 1), 0.8, 0.8)
+
+              add_solid(Vector3(0.0, -0.5, 0.0), Vector3(104.0, 1.0, 104.0), floor_mat)
+              add_deco(Vector3(0.0, 0.01, 0.0), Vector3(36.0, 0.02, 36.0), conc_mat)
+              add_deco(Vector3(0.0, 0.012, 43.0), Vector3(40.0, 0.02, 10.0), make_mat(tex_concrete, Color(0.55, 0.65, 0.95), 0.25))
+              add_deco(Vector3(0.0, 0.012, -43.0), Vector3(40.0, 0.02, 10.0), make_mat(tex_concrete, Color(0.95, 0.6, 0.55), 0.25))
+
+              solid(-51.0, 0.0, -51.0, 51.0, 8.0, -49.0, wall_mat)
+              solid(-51.0, 0.0, 49.0, 51.0, 8.0, 51.0, wall_mat)
+              solid(-51.0, 0.0, -51.0, -49.0, 8.0, 51.0, wall_mat)
+              solid(49.0, 0.0, -51.0, 51.0, 8.0, 51.0, wall_mat)
+
+              solid(-40.0, 0.0, -1.2, -16.0, 6.0, 1.2, wall2_mat)
+              solid(16.0, 0.0, -1.2, 40.0, 6.0, 1.2, wall2_mat)
+              solid(-6.0, 0.0, -3.0, 6.0, 7.0, 3.0, wall_mat)
+
+              mirror(-49.0, 26.0, -38.0, 34.0, 5.0, wall2_mat)
+              mirror(-49.0, 14.0, -44.0, 22.0, 4.0, wall_mat)
+
+              var colors = [
+                  Color(0.85, 0.45, 0.12), Color(0.1, 0.5, 0.52), Color(0.28, 0.5, 0.27),
+                  Color(0.65, 0.2, 0.18), Color(0.2, 0.34, 0.65), Color(0.8, 0.7, 0.2)
+              ]
+              var cs = [
+                  [-30.0, 20.0, 2.6, 7.0], [-22.0, 34.0, 7.0, 2.6], [-8.0, 24.0, 2.6, 6.0],
+                  [8.0, 24.0, 2.6, 6.0], [22.0, 34.0, 7.0, 2.6], [30.0, 20.0, 2.6, 7.0],
+                  [0.0, 36.0, 8.0, 2.6], [-40.0, 10.0, 6.0, 2.6], [40.0, 10.0, 6.0, 2.6],
+                  [-14.0, 12.0, 4.0, 4.0], [14.0, 12.0, 4.0, 4.0], [0.0, 14.0, 5.0, 2.0]
+              ]
+              for i in cs.size():
+                  var c = cs[i]
+                  var h = 3.0 if (c[2] == 4.0 and c[3] == 4.0) else 2.6
+                  var m1 = make_mat(tex_metal, colors[i % 6], 0.5, 0.5, 0.35)
+                  var m2 = make_mat(tex_metal, colors[(i + 3) % 6], 0.5, 0.5, 0.35)
+                  solid(c[0] - c[2] / 2.0, 0.0, c[1] - c[3] / 2.0, c[0] + c[2] / 2.0, h, c[1] + c[3] / 2.0, m1)
+                  solid(-c[0] - c[2] / 2.0, 0.0, -c[1] - c[3] / 2.0, -c[0] + c[2] / 2.0, h, -c[1] + c[3] / 2.0, m2)
+
+              var line_mat = StandardMaterial3D.new()
+              line_mat.albedo_color = Color(0.9, 0.8, 0.2)
+              for k in 6:
+                  var z0 = 8.0 + k * 6.0
+                  add_deco(Vector3(0.0, 0.02, z0 + 1.5), Vector3(0.3, 0.02, 3.0), line_mat)
+                  add_deco(Vector3(0.0, 0.02, -z0 - 1.5), Vector3(0.3, 0.02, 3.0), line_mat)
+
+              var barrels = [
+                  Vector3(-34.0, 0.0, 28.0), Vector3(-33.0, 0.0, 29.2), Vector3(34.0, 0.0, 28.0),
+                  Vector3(-12.0, 0.0, 40.0), Vector3(12.0, 0.0, 40.0), Vector3(-26.0, 0.0, 8.0),
+                  Vector3(26.0, 0.0, 8.0), Vector3(-5.0, 0.0, 18.0), Vector3(5.0, 0.0, 18.0)
+              ]
+              for b in barrels:
+                  add_barrel(b)
+                  add_barrel(Vector3(-b.x, 0.0, -b.z))
+
+              var crates = [
+                  Vector3(-18.0, 0.0, 26.0), Vector3(18.0, 0.0, 26.0), Vector3(-2.0, 0.0, 9.0),
+                  Vector3(3.0, 0.0, 9.5), Vector3(-36.0, 0.0, 20.0), Vector3(36.0, 0.0, 20.0)
+              ]
+              for p in crates:
+                  add_crate(p, wood_mat)
+                  add_crate(Vector3(-p.x, 0.0, -p.z), wood_mat)
+
+
+          # ------------------------------------------------------------------ SOUND
+          func gen_sound(k: int) -> AudioStreamWAV:
+              var ms = [160, 180, 130, 380, 50, 160, 110][k]
+              var freq = [300.0, 200.0, 160.0, 90.0, 1800.0, 110.0, 140.0][k]
+              var nw = [1.0, 0.8, 0.9, 0.8, 0.1, 0.5, 0.8][k]
+              var dec = [0.35, 0.18, 0.15, 0.3, 0.3, 0.3, 0.15][k]
+              var sr := 22050
+              var n: int = sr * ms / 1000
+              var data := PackedByteArray()
+              data.resize(n * 2)
+              var lp := 0.0
+              for i in n:
+                  var t = float(i) / sr
+                  var e = exp(-float(i) / (n * dec))
+                  var noise = randf() * 2.0 - 1.0
+                  lp += (noise - lp) * (0.25 if k == 3 else 0.55)
+                  var tone = sin(TAU * freq * t * (1.0 - 0.5 * float(i) / n))
+                  var v = (lp * nw + tone * (1.0 - nw) * 1.2) * e
+                  v = clamp(v, -1.0, 1.0)
+                  data.encode_s16(i * 2, int(v * 26000.0))
+              var w := AudioStreamWAV.new()
+              w.format = AudioStreamWAV.FORMAT_16_BITS
+              w.mix_rate = sr
+              w.stereo = false
+              w.data = data
+              return w
+
+
+          func build_sounds():
+              for k in 7:
+                  sfx_streams.append(gen_sound(k))
+                  var row := []
+                  for j in 3:
+                      var p := AudioStreamPlayer.new()
+                      p.stream = sfx_streams[k]
+                      p.volume_db = -9.0 if k == 6 else 0.0
+                      add_child(p)
+                      row.append(p)
+                  sfx_pool.append(row)
+
+
+          func play_sfx(k: int):
+              var p = sfx_pool[k][sfx_idx[k]]
+              sfx_idx[k] = (sfx_idx[k] + 1) % 3
+              p.play()
+
+
+          # ------------------------------------------------------------------ EFFECTS
+          func spawn_tracer(a: Vector3, b: Vector3):
+              var length = a.distance_to(b)
+              if length < 0.5:
+                  return
+              var mi := MeshInstance3D.new()
+              var bm := BoxMesh.new()
+              bm.size = Vector3(0.03, 0.03, length)
+              mi.mesh = bm
+              mi.material_override = tracer_mat
+              mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+              add_child(mi)
+              mi.global_position = (a + b) * 0.5
+              var up = Vector3.UP
+              if abs((b - a).normalized().dot(up)) > 0.99:
+                  up = Vector3.RIGHT
+              mi.look_at(b, up)
+              get_tree().create_timer(0.06).timeout.connect(mi.queue_free)
+
+
+          func spawn_spark(p: Vector3):
+              var mi := MeshInstance3D.new()
+              var sm := SphereMesh.new()
+              sm.radius = 0.07
+              sm.height = 0.14
+              mi.mesh = sm
+              mi.material_override = spark_mat
+              mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+              add_child(mi)
+              mi.global_position = p
+              get_tree().create_timer(0.12).timeout.connect(mi.queue_free)
+
+
+          # ------------------------------------------------------------------ MATCH FLOW
+          func push_feed(s: String):
+              feed.append([s, 5.0])
+              while feed.size() > 5:
+                  feed.remove_at(0)
+
+
+          func get_enemies(t: int) -> Array:
+              var out := []
+              for b in bots:
+                  if b.alive and b.team != t:
+                      out.append(b)
+              if player.alive and team != t:
+                  out.append(player)
+              return out
+
+
+          func start_match(t: int):
+              team = t
+              state = 1
+              match_msg = ""
+              score = [0, 0]
+              money = 2500
+              kills = 0
+              deaths = 0
+              player.reset_loadout()
+              need_reset = false
+              for b in bots:
+                  b.queue_free()
+              bots.clear()
+              var bn = ["Kestrel", "Mason", "Orion", "Juno"]
+              var rn = ["Viper", "Rhino", "Nyx", "Bishop"]
+              for i in 4:
+                  if not (team == 0 and i == 0):
+                      make_bot(bn[i], 0)
+                  if not (team == 1 and i == 0):
+                      make_bot(rn[i], 1)
+              new_round()
+
+
+          func make_bot(n: String, t: int):
+              var b = CharacterBody3D.new()
+              b.set_script(BotScript)
+              b.main = self
+              b.team = t
+              b.display_name = n
+              add_child(b)
+              bots.append(b)
+
+
+          func new_round():
+              round_over = false
+              round_time = 105.0
+              buy_time = 12.0
+              banner = ""
+              hud.buy_open = false
+              hud.score_open = false
+              if need_reset:
+                  player.reset_loadout()
+                  need_reset = false
+              var zp = 43.0 if team == 0 else -43.0
+              var yp = 0.0 if team == 0 else PI
+              player.new_round(Vector3(-12.0, 0.1, zp), yp)
+              var cnt := [0, 0]
+              cnt[team] = 1
+              for b in bots:
+                  var k = cnt[b.team]
+                  cnt[b.team] = k + 1
+                  var z = 43.0 if b.team == 0 else -43.0
+                  var y = 0.0 if b.team == 0 else PI
+                  b.respawn(Vector3(-12.0 + k * 8.0, 0.1, z), y)
+
+
+          func end_round(winner: int):
+              round_over = true
+              next_round_at = time + 4.5
+              if winner >= 0:
+                  score[winner] += 1
+                  money = min(16000, money + (2700 if winner == team else 1500))
+                  banner = "BLUE SQUAD WINS THE ROUND" if winner == 0 else "RED SQUAD WINS THE ROUND"
+              else:
+                  money = min(16000, money + 1500)
+                  banner = "ROUND DRAW"
+
+
+          func check_round():
+              if round_over:
+                  return
+              var a0 := 0
+              var a1 := 0
+              if player.alive:
+                  if team == 0:
+                      a0 += 1
+                  else:
+                      a1 += 1
+              for b in bots:
+                  if b.alive:
+                      if b.team == 0:
+                          a0 += 1
+                      else:
+                          a1 += 1
+              if a0 == 0 and a1 == 0:
+                  end_round(-1)
+              elif a1 == 0:
+                  end_round(0)
+              elif a0 == 0:
+                  end_round(1)
+
+
+          func on_bot_killed(b, attacker, wname: String, head: bool):
+              var hs = " HS" if head else ""
+              push_feed(attacker.display_name + "  [" + wname + hs + "]  " + b.display_name)
+              if attacker == player:
+                  kills += 1
+                  money = min(16000, money + 300)
+              else:
+                  attacker.kills += 1
+              check_round()
+
+
+          func on_player_killed(attacker, wname: String):
+              deaths += 1
+              need_reset = true
+              attacker.kills += 1
+              push_feed(attacker.display_name + "  [" + wname + "]  You")
+              check_round()
+
+
+          func buy(item: int):
+              if not player.alive or buy_time <= 0.0:
+                  push_feed("Buy time is over")
+                  return
+              if item == 100:
+                  if money >= 650:
+                      money -= 650
+                      player.armor = 100
+                  else:
+                      push_feed("Not enough money")
+                  return
+              var w = WPN.LIST[item]
+              if money < w["price"]:
+                  push_feed("Not enough money")
+                  return
+              money -= w["price"]
+              player.equip(item)
+
+
+          func _physics_process(delta):
+              time += delta
+              var i := feed.size() - 1
+              while i >= 0:
+                  feed[i][1] -= delta
+                  if feed[i][1] <= 0.0:
+                      feed.remove_at(i)
+                  i -= 1
+              if state != 1:
+                  return
+              if not round_over:
+                  if buy_time > 0.0:
+                      buy_time -= delta
+                  round_time -= delta
+                  if round_time <= 0.0:
+                      end_round(-1)
+              elif time >= next_round_at:
+                  if score[0] >= 8 or score[1] >= 8:
+                      var won = score[team] >= 8
+                      match_msg = ("VICTORY  " if won else "DEFEAT  ") + str(score[0]) + " : " + str(score[1])
+                      state = 0
+                  else:
+                      new_round()
+          EOF
+
+          cat << 'EOF' > godot-game/player.gd
+          extends CharacterBody3D
+
+          const WPN = preload("res://weapons.gd")
+
+          var main
+          var display_name := "You"
+          var yaw := 0.0
+          var pitch := 0.0
+          var hp := 100
+          var armor := 0
+          var alive := true
+          var crouch := false
+          var slots := [-1, 1, 0]
+          var active := 1
+          var clip := [0, 0, 0, 0, 0, 0]
+          var reserve := [0, 0, 0, 0, 0, 0]
+          var scoped := false
+          var reloading := false
+          var reload_end := 0.0
+          var last_shot := -10.0
+          var fire_held := false
+          var fire_latch := false
+          var move_input := Vector2.ZERO
+          var look_delta := Vector2.ZERO
+          var head: Node3D
+          var cam: Camera3D
+          var vm: Node3D
+          var flash_node: MeshInstance3D
+          var flash_until := 0.0
+          var kick := 0.0
+          var time := 0.0
+          var hit_flash := 0.0
+          var hurt_flash := 0.0
+          var flash_z := [0.0, -0.62, -0.82, -1.05, -1.25, -0.65]
+
+
+          func _ready():
+              collision_layer = 4
+              collision_mask = 1
+              var cs := CollisionShape3D.new()
+              var cap := CapsuleShape3D.new()
+              cap.radius = 0.4
+              cap.height = 1.8
+              cs.shape = cap
+              cs.position = Vector3(0.0, 0.9, 0.0)
+              add_child(cs)
+              head = Node3D.new()
+              head.position = Vector3(0.0, 1.6, 0.0)
+              add_child(head)
+              cam = Camera3D.new()
+              cam.fov = 75.0
+              cam.near = 0.05
+              cam.far = 250.0
+              head.add_child(cam)
+              cam.make_current()
+              vm = Node3D.new()
+              cam.add_child(vm)
+              build_viewmodel()
+
+
+          func vbox(p: Vector3, s: Vector3, c: Color, metal: float = 0.5) -> MeshInstance3D:
+              var mi := MeshInstance3D.new()
+              var bm := BoxMesh.new()
+              bm.size = s
+              mi.mesh = bm
+              var m := StandardMaterial3D.new()
+              m.albedo_color = c
+              m.metallic = metal
+              m.roughness = 0.45
+              mi.material_override = m
+              mi.position = p
+              mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+              vm.add_child(mi)
+              return mi
+
+
+          func build_viewmodel():
+              for c in vm.get_children():
+                  c.queue_free()
+              var wid = slots[active]
+              if wid < 0:
+                  wid = 1
+              var dark := Color(0.14, 0.15, 0.17)
+              var silver := Color(0.55, 0.58, 0.62)
+              var skin := Color(0.8, 0.64, 0.5)
+              if wid == 0:
+                  vbox(Vector3(0.2, -0.2, -0.5), Vector3(0.024, 0.08, 0.4), Color(0.75, 0.78, 0.82), 0.9)
+                  vbox(Vector3(0.2, -0.22, -0.28), Vector3(0.05, 0.06, 0.12), dark, 0.2)
+              elif wid == 1:
+                  vbox(Vector3(0.2, -0.17, -0.48), Vector3(0.05, 0.06, 0.22), Color(0.35, 0.37, 0.4), 0.8)
+                  vbox(Vector3(0.2, -0.25, -0.4), Vector3(0.04, 0.12, 0.05), dark, 0.2)
+              elif wid == 5:
+                  vbox(Vector3(0.2, -0.17, -0.5), Vector3(0.05, 0.06, 0.26), silver, 0.9)
+                  vbox(Vector3(0.2, -0.17, -0.44), Vector3(0.075, 0.075, 0.07), Color(0.4, 0.42, 0.45), 0.9)
+                  vbox(Vector3(0.2, -0.25, -0.4), Vector3(0.04, 0.12, 0.05), Color(0.35, 0.22, 0.12), 0.1)
+              elif wid == 2:
+                  vbox(Vector3(0.2, -0.19, -0.5), Vector3(0.06, 0.08, 0.3), Color(0.2, 0.22, 0.25), 0.7)
+                  vbox(Vector3(0.2, -0.29, -0.46), Vector3(0.036, 0.14, 0.05), Color(0.12, 0.12, 0.14), 0.4)
+                  vbox(Vector3(0.2, -0.18, -0.7), Vector3(0.024, 0.024, 0.14), Color(0.1, 0.1, 0.12), 0.8)
+              elif wid == 3:
+                  vbox(Vector3(0.2, -0.19, -0.55), Vector3(0.06, 0.08, 0.52), Color(0.22, 0.24, 0.2), 0.7)
+                  vbox(Vector3(0.2, -0.2, -0.2), Vector3(0.05, 0.1, 0.2), Color(0.35, 0.25, 0.15), 0.1)
+                  vbox(Vector3(0.2, -0.3, -0.5), Vector3(0.04, 0.14, 0.06), Color(0.12, 0.12, 0.14), 0.4)
+                  vbox(Vector3(0.2, -0.18, -0.9), Vector3(0.024, 0.024, 0.24), Color(0.1, 0.1, 0.12), 0.8)
+              else:
+                  vbox(Vector3(0.2, -0.19, -0.6), Vector3(0.06, 0.08, 0.64), Color(0.15, 0.2, 0.15), 0.6)
+                  vbox(Vector3(0.2, -0.2, -0.22), Vector3(0.05, 0.1, 0.2), Color(0.15, 0.2, 0.15), 0.3)
+                  vbox(Vector3(0.2, -0.12, -0.55), Vector3(0.05, 0.05, 0.2), dark, 0.8)
+                  vbox(Vector3(0.2, -0.18, -1.05), Vector3(0.024, 0.024, 0.3), Color(0.1, 0.1, 0.12), 0.8)
+              vbox(Vector3(0.22, -0.3, -0.32), Vector3(0.1, 0.1, 0.18), skin, 0.0)
+              vbox(Vector3(0.14, -0.27, -0.55), Vector3(0.09, 0.09, 0.18), skin, 0.0)
+              flash_node = vbox(Vector3(0.2, -0.18, flash_z[wid]), Vector3(0.08, 0.08, 0.08), Color(1.0, 0.85, 0.3), 0.0)
+              var fm := StandardMaterial3D.new()
+              fm.albedo_color = Color(1.0, 0.85, 0.3)
+              fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+              flash_node.material_override = fm
+              flash_node.visible = false
+
+
+          func cur_weapon():
+              return WPN.LIST[slots[active]]
+
+
+          func new_round(pos: Vector3, y: float):
+              hp = 100
+              alive = true
+              scoped = false
+              reloading = false
+              crouch = false
+              active = 0 if slots[0] >= 0 else 1
+              for i in WPN.LIST.size():
+                  clip[i] = WPN.LIST[i]["clip"]
+                  reserve[i] = WPN.LIST[i]["reserve"]
+              position = pos
+              velocity = Vector3.ZERO
+              yaw = y
+              pitch = 0.0
+              rotation.y = yaw
+              head.rotation.x = 0.0
+              head.position.y = 1.6
+              collision_layer = 4
+              vm.visible = true
+              build_viewmodel()
+
+
+          func reset_loadout():
+              slots = [-1, 1, 0]
+              armor = 0
+
+
+          func jump():
+              if alive and is_on_floor():
+                  velocity.y = 5.6
+
+
+          func toggle_scope():
+              if not alive or main.state != 1:
+                  return
+              if cur_weapon()["scope"] and not reloading:
+                  scoped = not scoped
+
+
+          func switch_weapon():
+              if not alive:
+                  return
+              var n = active
+              for k in range(1, 4):
+                  n = (n + 1) % 3
+                  if slots[n] >= 0:
+                      break
+              active = n
+              reloading = false
+              scoped = false
+              build_viewmodel()
+
+
+          func start_reload():
+              if not alive or reloading:
+                  return
+              var wid = slots[active]
+              if wid == 0:
+                  return
+              var w = WPN.LIST[wid]
+              if clip[wid] >= w["clip"] or reserve[wid] <= 0:
+                  return
+              reloading = true
+              reload_end = time + w["reload"]
+              scoped = false
+
+
+          func finish_reload():
+              reloading = false
+              var wid = slots[active]
+              var w = WPN.LIST[wid]
+              var need = w["clip"] - clip[wid]
+              var take = min(need, reserve[wid])
+              clip[wid] += take
+              reserve[wid] -= take
+
+
+          func equip(item: int):
+              var w = WPN.LIST[item]
+              slots[w["slot"]] = item
+              active = w["slot"]
+              clip[item] = w["clip"]
+              reserve[item] = w["reserve"]
+              reloading = false
+              scoped = false
+              build_viewmodel()
+
+
+          func take_damage(d: int, head_shot: bool, attacker, wname: String):
+              if not alive:
+                  return
+              var dm = d
+              if armor > 0:
+                  var ab = int(d * 0.5)
+                  armor = max(0, armor - ab)
+                  dm = d - ab
+              hp -= dm
+              hurt_flash = 0.3
+              main.play_sfx(5)
+              if hp <= 0:
+                  hp = 0
+                  alive = false
+                  scoped = false
+                  collision_layer = 0
+                  main.on_player_killed(attacker, wname)
+
+
+          func try_fire() -> bool:
+              var wid = slots[active]
+              var w = WPN.LIST[wid]
+              if reloading:
+                  return false
+              if time - last_shot < w["rate"]:
+                  return false
+              if wid != 0:
+                  if clip[wid] <= 0:
+                      start_reload()
+                      return false
+                  clip[wid] -= 1
+              last_shot = time
+              main.play_sfx(w["sound"])
+              var moving = move_input.length() > 0.2
+              var sp = w["spread"] * (1.8 if moving else 1.0) * (2.5 if not is_on_floor() else 1.0)
+              if scoped:
+                  sp = w["spread"] * 3.0 if moving else 0.0003
+              var b = cam.global_transform.basis
+              var dir = (-b.z + b.x * randf_range(-sp, sp) + b.y * randf_range(-sp, sp)).normalized()
+              var origin = cam.global_position
+              var to = origin + dir * w["range"]
+              var q = PhysicsRayQueryParameters3D.create(origin, to, 3, [get_rid()])
+              var res = get_world_3d().direct_space_state.intersect_ray(q)
+              var end = to
+              if not res.is_empty():
+                  end = res.position
+                  var col = res.collider
+                  if col != null and col.has_method("take_damage"):
+                      var is_head = (res.position.y - col.global_position.y) > 1.5 and wid != 0
+                      var mul = 2.6 if is_head else 1.0
+                      hit_flash = 0.18
+                      main.play_sfx(4)
+                      col.take_damage(int(w["dmg"] * mul), is_head, self, w["name"])
+                  else:
+                      main.spawn_spark(res.position)
+                      if col is RigidBody3D:
+                          col.apply_impulse(dir * (w["dmg"] * 0.12), res.position - col.global_position)
+              if wid != 0:
+                  var muzzle = origin + b.x * 0.2 - b.y * 0.15 + dir * 0.6
+                  main.spawn_tracer(muzzle, end)
+              var rk = 0.4 if scoped else 1.0
+              pitch = min(1.4, pitch + w["recoil"] * rk)
+              yaw += randf_range(-0.5, 0.5) * w["recoil"] * 0.6
+              kick = 1.0
+              flash_until = time + 0.05
+              if w["scope"]:
+                  scoped = false
+              return true
+
+
+          func _process(_delta):
+              if flash_node != null:
+                  flash_node.visible = time < flash_until and slots[active] != 0
+              vm.position.z = kick * 0.07
+              vm.visible = alive and not scoped and main.state == 1
+              var target_fov = 24.0 if (scoped and alive) else 75.0
+              cam.fov = lerp(cam.fov, target_fov, 0.3)
+
+
+          func _physics_process(delta):
+              time += delta
+              hit_flash = max(0.0, hit_flash - delta)
+              hurt_flash = max(0.0, hurt_flash - delta)
+              kick = max(0.0, kick - delta * 6.0)
+              if main.state != 1:
+                  yaw += delta * 0.12
+                  rotation.y = yaw
+                  look_delta = Vector2.ZERO
+                  return
+              if reloading and time >= reload_end:
+                  finish_reload()
+              var sens = 0.0016 if scoped else 0.0042
+              yaw -= look_delta.x * sens
+              pitch = clamp(pitch - look_delta.y * sens, -1.45, 1.45)
+              look_delta = Vector2.ZERO
+              rotation.y = yaw
+              head.rotation.x = pitch
+              var hy = 1.6
+              if not alive:
+                  hy = 0.4
+              elif crouch:
+                  hy = 1.15
+              head.position.y = lerp(head.position.y, hy, 0.25)
+
+              if alive:
+                  var w = cur_weapon()
+                  var mi = move_input
+                  if mi.length() > 1.0:
+                      mi = mi.normalized()
+                  var spd = (3.6 if crouch else 6.6) * w["speed"] * (0.6 if scoped else 1.0)
+                  var dirv = global_transform.basis * Vector3(mi.x, 0.0, mi.y)
+                  velocity.x = dirv.x * spd
+                  velocity.z = dirv.z * spd
+              else:
+                  velocity.x = 0.0
+                  velocity.z = 0.0
+              if not is_on_floor():
+                  velocity.y -= 18.0 * delta
+              elif velocity.y < 0.0:
+                  velocity.y = 0.0
+              move_and_slide()
+
+              if alive:
+                  var w2 = cur_weapon()
+                  if fire_held:
+                      if w2["auto"] or not fire_latch:
+                          if try_fire():
+                              fire_latch = true
+                  else:
+                      fire_latch = false
+          EOF
+
+          cat << 'EOF' > godot-game/bot.gd
+          extends CharacterBody3D
+
+          var main
+          var team := 0
+          var display_name := ""
+          var hp := 100
+          var alive := true
+          var dmg := 12
+          var kills := 0
+          var deaths := 0
+          var path := PackedVector3Array()
+          var path_idx := 0
+          var goal := Vector3.ZERO
+          var repath := 0.0
+          var fire_cd := 1.0
+          var see_timer := 0.0
+          var strafe := 1.0
+          var strafe_t := 0.0
+          var stuck_t := 0.0
+          var last_pos := Vector3.ZERO
+          var scan_t := 0.0
+          var target = null
+          var leg_l: Node3D
+          var leg_r: Node3D
+          var walk_t := 0.0
+
+
+          func _ready():
+              collision_layer = 2
+              collision_mask = 1
+              dmg = 10 + randi() % 8
+              var cs := CollisionShape3D.new()
+              var cap := CapsuleShape3D.new()
+              cap.radius = 0.4
+              cap.height = 1.8
+              cs.shape = cap
+              cs.position = Vector3(0.0, 0.9, 0.0)
+              add_child(cs)
+              build_model()
+
+
+          func mat(c: Color, rough: float = 0.9, metal: float = 0.0) -> StandardMaterial3D:
+              var m := StandardMaterial3D.new()
+              m.albedo_color = c
+              m.roughness = rough
+              m.metallic = metal
+              return m
+
+
+          func add_mesh(parent: Node3D, mesh: Mesh, pos: Vector3, m: Material) -> MeshInstance3D:
+              var mi := MeshInstance3D.new()
+              mi.mesh = mesh
+              mi.position = pos
+              mi.material_override = m
+              parent.add_child(mi)
+              return mi
+
+
+          func build_model():
+              var tc := Color(0.15, 0.35, 0.75)
+              if team == 1:
+                  tc = Color(0.75, 0.2, 0.18)
+              var cloth = mat(tc)
+              var dark = mat(Color(0.17, 0.19, 0.21))
+              var skin = mat(Color(0.86, 0.7, 0.56))
+              var gunm = mat(Color(0.12, 0.12, 0.14), 0.4, 0.7)
+
+              leg_l = Node3D.new()
+              leg_l.position = Vector3(-0.15, 0.85, 0.0)
+              add_child(leg_l)
+              leg_r = Node3D.new()
+              leg_r.position = Vector3(0.15, 0.85, 0.0)
+              add_child(leg_r)
+              var lm := CapsuleMesh.new()
+              lm.radius = 0.11
+              lm.height = 0.85
+              add_mesh(leg_l, lm, Vector3(0.0, -0.42, 0.0), dark)
+              add_mesh(leg_r, lm, Vector3(0.0, -0.42, 0.0), dark)
+
+              var tm := BoxMesh.new()
+              tm.size = Vector3(0.6, 0.62, 0.32)
+              add_mesh(self, tm, Vector3(0.0, 1.15, 0.0), cloth)
+              var vest := BoxMesh.new()
+              vest.size = Vector3(0.64, 0.4, 0.2)
+              add_mesh(self, vest, Vector3(0.0, 1.2, -0.05), mat(tc * 0.6))
+
+              var am := CapsuleMesh.new()
+              am.radius = 0.07
+              am.height = 0.6
+              add_mesh(self, am, Vector3(-0.38, 1.1, 0.0), cloth)
+              var am2 := CapsuleMesh.new()
+              am2.radius = 0.07
+              am2.height = 0.55
+              var ra = add_mesh(self, am2, Vector3(0.36, 1.12, -0.18), cloth)
+              ra.rotation.x = -1.2
+
+              var hm := SphereMesh.new()
+              hm.radius = 0.17
+              hm.height = 0.34
+              add_mesh(self, hm, Vector3(0.0, 1.72, 0.0), skin)
+              var helm := SphereMesh.new()
+              helm.radius = 0.2
+              helm.height = 0.3
+              add_mesh(self, helm, Vector3(0.0, 1.8, 0.0), mat(tc * 0.5))
+
+              var gm := BoxMesh.new()
+              gm.size = Vector3(0.07, 0.1, 0.6)
+              add_mesh(self, gm, Vector3(0.3, 1.2, -0.42), gunm)
+
+
+          func respawn(pos: Vector3, y: float):
+              hp = 100
+              alive = true
+              visible = true
+              collision_layer = 2
+              position = pos
+              rotation.y = y
+              velocity = Vector3.ZERO
+              path = PackedVector3Array()
+              path_idx = 0
+              repath = 0.0
+              fire_cd = 1.0
+              see_timer = 0.0
+              stuck_t = 0.0
+              scan_t = randf() * 0.3
+              target = null
+              last_pos = pos
+
+
+          func take_damage(d: int, head_shot: bool, attacker, wname: String):
+              if not alive:
+                  return
+              hp -= d
+              if hp <= 0:
+                  alive = false
+                  deaths += 1
+                  collision_layer = 0
+                  visible = false
+                  main.on_bot_killed(self, attacker, wname, head_shot)
+
+
+          func can_see(to: Vector3) -> bool:
+              var from = global_position + Vector3(0.0, 1.6, 0.0)
+              var q = PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+              var r = get_world_3d().direct_space_state.intersect_ray(q)
+              return r.is_empty()
+
+
+          func scan():
+              target = null
+              var best = 60.0
+              for e in main.get_enemies(team):
+                  var chest = e.global_position + Vector3(0.0, 1.2, 0.0)
+                  var dist = global_position.distance_to(e.global_position)
+                  if dist < best and can_see(chest):
+                      best = dist
+                      target = e
+
+
+          func pick_goal():
+              var gx = randf_range(-46.0, 46.0)
+              var gz = randf_range(-46.0, 46.0)
+              if randf() < 0.65:
+                  if team == 0:
+                      gz = randf_range(-46.0, -6.0)
+                  else:
+                      gz = randf_range(6.0, 46.0)
+              var map = get_world_3d().navigation_map
+              goal = NavigationServer3D.map_get_closest_point(map, Vector3(gx, 0.0, gz))
+              path = NavigationServer3D.map_get_path(map, global_position, goal, true)
+              path_idx = 1 if path.size() > 1 else 0
+              repath = randf_range(6.0, 12.0)
+
+
+          func _physics_process(delta):
+              if not alive:
+                  return
+              if not is_on_floor():
+                  velocity.y -= 18.0 * delta
+              else:
+                  velocity.y = 0.0
+              var active_ai = main.state == 1 and main.buy_time <= 0.0 and not main.round_over and main.nav_ready
+              if not active_ai:
+                  velocity.x = 0.0
+                  velocity.z = 0.0
+                  move_and_slide()
+                  return
+
+              fire_cd -= delta
+              scan_t -= delta
+              if scan_t <= 0.0:
+                  scan_t = 0.15 + randf() * 0.1
+                  scan()
+              if target != null and not target.alive:
+                  target = null
+
+              var moving = false
+              if target != null:
+                  see_timer += delta
+                  var to = target.global_position - global_position
+                  to.y = 0.0
+                  var dist = max(to.length(), 0.1)
+                  var f = to / dist
+                  rotation.y = lerp_angle(rotation.y, atan2(-f.x, -f.z), min(1.0, 12.0 * delta))
+                  strafe_t -= delta
+                  if strafe_t <= 0.0:
+                      strafe = 1.0 if randf() < 0.5 else -1.0
+                      strafe_t = randf_range(0.5, 1.4)
+                  var sv = Vector3(-f.z, 0.0, f.x) * strafe * 2.4
+                  if dist > 22.0:
+                      sv += f * 2.0
+                  velocity.x = sv.x
+                  velocity.z = sv.z
+                  moving = true
+                  if see_timer > 0.4 and fire_cd <= 0.0:
+                      shoot_at(target, dist)
+              else:
+                  see_timer = 0.0
+                  repath -= delta
+                  if path_idx >= path.size() or repath <= 0.0:
+                      pick_goal()
+                  var tp = goal
+                  if path_idx < path.size():
+                      tp = path[path_idx]
+                  var tov = tp - global_position
+                  tov.y = 0.0
+                  if tov.length() < 0.8:
+                      if path_idx < path.size():
+                          path_idx += 1
+                      velocity.x = 0.0
+                      velocity.z = 0.0
+                  else:
+                      var dv = tov.normalized()
+                      velocity.x = dv.x * 4.6
+                      velocity.z = dv.z * 4.6
+                      rotation.y = lerp_angle(rotation.y, atan2(-dv.x, -dv.z), min(1.0, 10.0 * delta))
+                      moving = true
+                  stuck_t += delta
+                  if stuck_t > 1.2:
+                      if global_position.distance_to(last_pos) < 0.6:
+                          repath = 0.0
+                      last_pos = global_position
+                      stuck_t = 0.0
+              move_and_slide()
+
+              if moving:
+                  walk_t += delta * 8.0
+                  leg_l.rotation.x = sin(walk_t) * 0.6
+                  leg_r.rotation.x = -sin(walk_t) * 0.6
+              else:
+                  leg_l.rotation.x = 0.0
+                  leg_r.rotation.x = 0.0
+
+
+          func shoot_at(t, dist: float):
+              fire_cd = randf_range(0.2, 0.55)
+              var p = clamp(0.6 - dist * 0.011, 0.08, 0.5)
+              var hit = randf() < p
+              var chest = t.global_position + Vector3(0.0, 1.2, 0.0)
+              var end = chest
+              if not hit:
+                  end += Vector3(randf_range(-1.2, 1.2), randf_range(-0.6, 0.6), randf_range(-1.2, 1.2))
+              var fwd = -global_transform.basis.z
+              var muzzle = global_position + Vector3(0.0, 1.3, 0.0) + fwd * 0.6
+              main.spawn_tracer(muzzle, end)
+              if main.player.global_position.distance_to(global_position) < 45.0:
+                  main.play_sfx(6)
+              if hit:
+                  t.take_damage(dmg, false, self, "Rifle")
+          EOF
+
+          cat << 'EOF' > godot-game/hud.gd
+          extends Control
+
+          const WPN = preload("res://weapons.gd")
+
+          var main
+          var d := 2.0
+          var font: Font
+          var sb := StyleBoxFlat.new()
+          var btn := {}
+          var roles := {}
+          var last := {}
+          var joy_id := -1
+          var joy_c := Vector2.ZERO
+          var joy_k := Vector2.ZERO
+          var buy_open := false
+          var score_open := false
+          var team_rects := [Rect2(), Rect2()]
+          var shadow_rect := Rect2()
+          var buy_hits := []
+          var labels := ["", "FIRE", "AIM", "R", "JMP", "CRCH", "WEAP", "BUY", "TAB"]
+
+
+          func _ready():
+              set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+              mouse_filter = Control.MOUSE_FILTER_IGNORE
+              font = ThemeDB.fallback_font
+              d = max(1.0, float(DisplayServer.screen_get_dpi()) / 160.0)
+
+
+          func layout():
+              var w = size.x
+              var h = size.y
+              btn[1] = Vector3(w - 85.0 * d, h - 85.0 * d, 44.0 * d)
+              btn[4] = Vector3(w - 60.0 * d, h - 190.0 * d, 28.0 * d)
+              btn[2] = Vector3(w - 175.0 * d, h - 70.0 * d, 30.0 * d)
+              btn[3] = Vector3(w - 165.0 * d, h - 150.0 * d, 26.0 * d)
+              btn[5] = Vector3(w - 245.0 * d, h - 62.0 * d, 26.0 * d)
+              btn[6] = Vector3(w - 40.0 * d, h - 270.0 * d, 26.0 * d)
+              btn[7] = Vector3(165.0 * d, 30.0 * d, 22.0 * d)
+              btn[8] = Vector3(220.0 * d, 30.0 * d, 22.0 * d)
+
+
+          func _process(_delta):
+              layout()
+              if buy_open and main.buy_time <= 0.0:
+                  buy_open = false
+              queue_redraw()
+
+
+          # ------------------------------------------------------------------ TOUCH
+          func _input(event):
+              if event is InputEventScreenTouch:
+                  if event.pressed:
+                      down(event.index, event.position)
+                  else:
+                      up(event.index)
+              elif event is InputEventScreenDrag:
+                  move(event.index, event.position)
+
+
+          func press(b: int):
+              var pl = main.player
+              if b == 1:
+                  pl.fire_held = true
+              elif b == 2:
+                  pl.toggle_scope()
+              elif b == 3:
+                  pl.start_reload()
+              elif b == 4:
+                  pl.jump()
+              elif b == 5:
+                  pl.crouch = not pl.crouch
+              elif b == 6:
+                  pl.switch_weapon()
+              elif b == 7:
+                  if main.buy_time > 0.0 and pl.alive:
+                      buy_open = true
+                  else:
+                      main.push_feed("Buy time is over")
+              elif b == 8:
+                  score_open = true
+
+
+          func down(id: int, p: Vector2):
+              if main.state == 0:
+                  for i in 2:
+                      if team_rects[i].has_point(p):
+                          main.start_match(i)
+                          return
+                  if shadow_rect.has_point(p):
+                      main.toggle_shadows()
+                  return
+              if buy_open:
+                  for h in buy_hits:
+                      if h[0].has_point(p):
+                          if h[1] != -1:
+                              main.buy(h[1])
+                          buy_open = false
+                          return
+                  return
+              if score_open:
+                  score_open = false
+                  return
+              for b in range(1, 9):
+                  var v: Vector3 = btn[b]
+                  if Vector2(v.x, v.y).distance_to(p) <= v.z + 10.0 * d:
+                      roles[id] = b
+                      press(b)
+                      return
+              if p.x < size.x * 0.4 and p.y > size.y * 0.3 and joy_id < 0:
+                  roles[id] = -2
+                  joy_id = id
+                  joy_c = p
+                  joy_k = Vector2.ZERO
+                  return
+              roles[id] = -1
+              last[id] = p
+
+
+          func move(id: int, p: Vector2):
+              if not roles.has(id):
+                  return
+              var role = roles[id]
+              var pl = main.player
+              if role == -2:
+                  var mx = 55.0 * d
+                  var v = p - joy_c
+                  if v.length() > mx:
+                      v = v.normalized() * mx
+                  joy_k = v
+                  pl.move_input = v / mx
+              elif role == -1:
+                  var l = last.get(id, p)
+                  pl.look_delta += p - l
+                  last[id] = p
+
+
+          func up(id: int):
+              if not roles.has(id):
+                  return
+              var role = roles[id]
+              roles.erase(id)
+              last.erase(id)
+              var pl = main.player
+              if role == -2:
+                  joy_id = -1
+                  joy_k = Vector2.ZERO
+                  pl.move_input = Vector2.ZERO
+              elif role == 1:
+                  pl.fire_held = false
+
+
+          # ------------------------------------------------------------------ DRAW HELPERS
+          func txt(s: String, x: float, y: float, sz: float, col: Color, al: int = 0):
+              var fs = int(sz * d)
+              if al == 0:
+                  draw_string(font, Vector2(x, y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+              elif al == 1:
+                  draw_string(font, Vector2(x - 1500.0, y), s, HORIZONTAL_ALIGNMENT_CENTER, 3000.0, fs, col)
+              else:
+                  draw_string(font, Vector2(x - 3000.0, y), s, HORIZONTAL_ALIGNMENT_RIGHT, 3000.0, fs, col)
+
+
+          func panel(r: Rect2, col: Color):
+              sb.bg_color = col
+              sb.set_corner_radius_all(int(8.0 * d))
+              draw_style_box(sb, r)
+
+
+          func _draw():
+              if main == null or main.player == null:
+                  return
+              var w = size.x
+              var h = size.y
+              if main.state == 0:
+                  draw_team_select(w, h)
+                  return
+              var pl = main.player
+              if pl.scoped and pl.alive:
+                  draw_scope(w, h)
+              else:
+                  draw_crosshair(w, h)
+              if pl.hurt_flash > 0.0:
+                  draw_rect(Rect2(0, 0, w, h), Color(1, 0, 0, clamp(pl.hurt_flash / 0.3 * 0.45, 0.0, 0.6)))
+              if pl.hit_flash > 0.0:
+                  var c = Vector2(w / 2.0, h / 2.0)
+                  var a = 5.0 * d
+                  var b = 12.0 * d
+                  draw_line(c + Vector2(-a, -a), c + Vector2(-b, -b), Color.WHITE, 2.0 * d)
+                  draw_line(c + Vector2(a, -a), c + Vector2(b, -b), Color.WHITE, 2.0 * d)
+                  draw_line(c + Vector2(-a, a), c + Vector2(-b, b), Color.WHITE, 2.0 * d)
+                  draw_line(c + Vector2(a, a), c + Vector2(b, b), Color.WHITE, 2.0 * d)
+              draw_radar(pl)
+              draw_top_bar(w)
+              draw_feed(w)
+              draw_stats(pl, w, h)
+              draw_buttons()
+              if pl.reloading:
+                  txt("RELOADING", w / 2.0, h * 0.62, 16.0, Color(1, 0.82, 0.31), 1)
+              if not pl.alive and not main.round_over:
+                  txt("YOU ARE DOWN - wait for the next round", w / 2.0, h * 0.7, 16.0, Color(1, 0.47, 0.4), 1)
+              if main.banner != "":
+                  var tw = 340.0 * d
+                  panel(Rect2(w / 2.0 - tw / 2.0, h * 0.2, tw, 46.0 * d), Color(0, 0, 0, 0.75))
+                  txt(main.banner, w / 2.0, h * 0.2 + 31.0 * d, 20.0, Color(1, 0.78, 0.24), 1)
+              if joy_id >= 0:
+                  draw_arc(joy_c, 55.0 * d, 0.0, TAU, 48, Color(1, 1, 1, 0.45), 2.0 * d)
+                  draw_circle(joy_c + joy_k, 24.0 * d, Color(1, 0.75, 0.16, 0.6))
+              else:
+                  draw_arc(Vector2(110.0 * d, h - 110.0 * d), 50.0 * d, 0.0, TAU, 48, Color(1, 1, 1, 0.25), 2.0 * d)
+              if buy_open:
+                  draw_buy(w, h)
+              if score_open:
+                  draw_score(w, h)
+
+
+          func draw_crosshair(w: float, h: float):
+              var c = Vector2(w / 2.0, h / 2.0)
+              var gap = 6.0 * d
+              var ln = 10.0 * d
+              var col = Color(0.31, 1.0, 0.35, 0.92)
+              draw_line(c + Vector2(-gap - ln, 0), c + Vector2(-gap, 0), col, 2.0 * d)
+              draw_line(c + Vector2(gap, 0), c + Vector2(gap + ln, 0), col, 2.0 * d)
+              draw_line(c + Vector2(0, -gap - ln), c + Vector2(0, -gap), col, 2.0 * d)
+              draw_line(c + Vector2(0, gap), c + Vector2(0, gap + ln), col, 2.0 * d)
+
+
+          func draw_scope(w: float, h: float):
+              var c = Vector2(w / 2.0, h / 2.0)
+              var r = h * 0.46
+              var big = Vector2(w, h).length()
+              draw_arc(c, r + big / 2.0, 0.0, TAU, 96, Color.BLACK, big)
+              draw_line(Vector2(c.x - r, c.y), Vector2(c.x + r, c.y), Color.BLACK, 1.5 * d)
+              draw_line(Vector2(c.x, c.y - r), Vector2(c.x, c.y + r), Color.BLACK, 1.5 * d)
+              draw_circle(c, 2.5 * d, Color.RED)
+
+
+          func draw_radar(pl):
+              var c = Vector2(64.0 * d, 64.0 * d)
+              var r = 54.0 * d
+              draw_circle(c, r, Color(0.04, 0.1, 0.07, 0.6))
+              draw_arc(c, r, 0.0, TAU, 48, Color(0.55, 0.86, 0.6, 0.7), 2.0 * d)
+              var k = r / 35.0
+              var sy = sin(pl.yaw)
+              var cy = cos(pl.yaw)
+              for b in main.bots:
+                  if not b.alive or b.team != main.team:
+                      continue
+                  var dx = b.global_position.x - pl.global_position.x
+                  var dz = b.global_position.z - pl.global_position.z
+                  var right = dx * cy - dz * sy
+                  var fwd = dx * (-sy) + dz * (-cy)
+                  var rp = Vector2(right * k, -fwd * k)
+                  if rp.length() < r - 4.0 * d:
+                      var col = Color(0.35, 0.67, 1.0) if main.team == 0 else Color(1.0, 0.43, 0.35)
+                      draw_circle(c + rp, 3.5 * d, col)
+              var tri = PackedVector2Array([c + Vector2(0, -6.0 * d), c + Vector2(-4.0 * d, 4.0 * d), c + Vector2(4.0 * d, 4.0 * d)])
+              draw_colored_polygon(tri, Color.WHITE)
+
+
+          func draw_top_bar(w: float):
+              var t = int(max(0.0, main.round_time))
+              var m = t / 60
+              var s = t % 60
+              panel(Rect2(w / 2.0 - 90.0 * d, 8.0 * d, 180.0 * d, 32.0 * d), Color(0.04, 0.05, 0.04, 0.6))
+              txt("BLU " + str(main.score[0]), w / 2.0 - 82.0 * d, 31.0 * d, 16.0, Color(0.39, 0.71, 1.0), 0)
+              txt("RED " + str(main.score[1]), w / 2.0 + 82.0 * d, 31.0 * d, 16.0, Color(1.0, 0.47, 0.39), 2)
+              var ss = ("0" if s < 10 else "") + str(s)
+              txt(str(m) + ":" + ss, w / 2.0, 31.0 * d, 17.0, Color(1.0, 0.84, 0.35), 1)
+              if main.buy_time > 0.0 and not main.round_over:
+                  txt("BUY TIME " + str(int(main.buy_time)) + "s", w / 2.0, 58.0 * d, 13.0, Color(0.47, 0.9, 0.47), 1)
+
+
+          func draw_feed(w: float):
+              var y = 26.0 * d
+              for f in main.feed:
+                  var fs = int(12.0 * d)
+                  var tw = font.get_string_size(f[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+                  panel(Rect2(w - tw - 24.0 * d, y - 14.0 * d, tw + 16.0 * d, 20.0 * d), Color(0, 0, 0, 0.55))
+                  txt(f[0], w - 14.0 * d, y, 12.0, Color.WHITE, 2)
+                  y += 24.0 * d
+
+
+          func draw_stats(pl, w: float, h: float):
+              var wp = pl.cur_weapon()
+              var wid = pl.slots[pl.active]
+              txt("$" + str(main.money), w / 2.0 - 24.0 * d, h - 54.0 * d, 16.0, Color(0.43, 0.9, 0.35), 2)
+              txt(wp["name"], w / 2.0 + 24.0 * d, h - 54.0 * d, 13.0, Color(0.86, 0.86, 0.86), 0)
+              var hc = Color(1.0, 0.69, 0.0) if pl.hp > 30 else Color(1.0, 0.31, 0.24)
+              txt("HP " + str(pl.hp), w / 2.0 - 24.0 * d, h - 18.0 * d, 24.0, hc, 2)
+              txt("AR " + str(pl.armor), w / 2.0 + 24.0 * d, h - 18.0 * d, 18.0, Color(0.43, 0.75, 1.0), 0)
+              if wid != 0:
+                  txt(str(pl.clip[wid]) + " / " + str(pl.reserve[wid]), w / 2.0 + 110.0 * d, h - 18.0 * d, 24.0, Color(1.0, 0.69, 0.0), 0)
+
+
+          func draw_buttons():
+              for b in range(1, 9):
+                  var v: Vector3 = btn[b]
+                  var c = Vector2(v.x, v.y)
+                  var fire = (b == 1)
+                  draw_circle(c, v.z, Color(0.43, 0.08, 0.05, 0.45) if fire else Color(0.08, 0.1, 0.08, 0.35))
+                  draw_arc(c, v.z, 0.0, TAU, 40, Color(1.0, 0.35, 0.23, 0.8) if fire else Color(1.0, 0.69, 0.0, 0.7), 2.0 * d)
+                  var sz = 14.0 if fire else 10.0
+                  txt(labels[b], c.x, c.y + sz * d * 0.35, sz, Color(1.0, 0.84, 0.35), 1)
+
+
+          # ------------------------------------------------------------------ MENUS
+          func draw_team_select(w: float, h: float):
+              draw_rect(Rect2(0, 0, w, h), Color(0.02, 0.04, 0.06, 0.55))
+              txt("VECTOR SQUAD", w / 2.0, h * 0.2, 40.0, Color(1.0, 0.69, 0.0), 1)
+              txt("Round-based tactical shooter - 4 vs 4 with bots - first to 8 rounds", w / 2.0, h * 0.28, 13.0, Color(0.82, 0.82, 0.82), 1)
+              if main.match_msg != "":
+                  txt(main.match_msg, w / 2.0, h * 0.37, 22.0, Color(1.0, 0.84, 0.35), 1)
+              team_rects[0] = Rect2(w * 0.1, h * 0.44, w * 0.37, h * 0.32)
+              team_rects[1] = Rect2(w * 0.53, h * 0.44, w * 0.37, h * 0.32)
+              for i in 2:
+                  var r: Rect2 = team_rects[i]
+                  sb.bg_color = Color(0.08, 0.2, 0.4, 0.8) if i == 0 else Color(0.4, 0.11, 0.09, 0.8)
+                  sb.set_corner_radius_all(int(12.0 * d))
+                  draw_style_box(sb, r)
+                  var cc = Color(0.39, 0.71, 1.0) if i == 0 else Color(1.0, 0.47, 0.39)
+                  draw_rect(r, cc, false, 3.0 * d)
+                  txt("BLUE SQUAD" if i == 0 else "RED SQUAD", r.position.x + r.size.x / 2.0, r.position.y + r.size.y / 2.0 - 4.0 * d, 24.0, Color.WHITE, 1)
+                  txt("Tap to join", r.position.x + r.size.x / 2.0, r.position.y + r.size.y / 2.0 + 22.0 * d, 14.0, Color(0.86, 0.86, 0.86), 1)
+              shadow_rect = Rect2(w / 2.0 - 90.0 * d, h * 0.8, 180.0 * d, 32.0 * d)
+              panel(shadow_rect, Color(0.15, 0.18, 0.15, 0.9))
+              txt("SHADOWS: " + ("ON" if main.shadows_on else "OFF"), w / 2.0, h * 0.8 + 22.0 * d, 13.0, Color(1.0, 0.84, 0.35), 1)
+              txt("Left side: move  |  Right side: aim  |  Buy weapons in the first seconds of a round", w / 2.0, h * 0.93, 12.0, Color(0.67, 0.67, 0.67), 1)
+
+
+          func draw_buy(w: float, h: float):
+              draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.65))
+              var l = w * 0.15
+              var t = h * 0.1
+              var r = w * 0.85
+              var b = h * 0.9
+              panel(Rect2(l, t, r - l, b - t), Color(0.09, 0.12, 0.09, 0.95))
+              txt("BUY MENU", l + 20.0 * d, t + 34.0 * d, 20.0, Color(1.0, 0.69, 0.0), 0)
+              txt("$" + str(main.money), r - 20.0 * d, t + 34.0 * d, 20.0, Color(0.43, 0.9, 0.35), 2)
+              var items = [["Rook SMG", 2], ["Vanguard Rifle", 3], ["Longshot Sniper", 4], ["Hawk Revolver", 5], ["Armor Vest", 100], ["Close", -1]]
+              buy_hits.clear()
+              var cw = (r - l - 60.0 * d) / 2.0
+              var ch = (b - t - 90.0 * d) / 3.0
+              for i in items.size():
+                  var it = items[i]
+                  var col = i % 2
+                  var row = i / 2
+                  var x0 = l + 20.0 * d + col * (cw + 20.0 * d)
+                  var y0 = t + 52.0 * d + row * (ch + 8.0 * d)
+                  var rc = Rect2(x0, y0, cw, ch)
+                  var price = 0
+                  if it[1] == 100:
+                      price = 650
+                  elif it[1] >= 0:
+                      price = WPN.LIST[it[1]]["price"]
+                  var ok = it[1] == -1 or main.money >= price
+                  sb.bg_color = Color(0.17, 0.21, 0.17) if ok else Color(0.16, 0.12, 0.12)
+                  sb.set_corner_radius_all(int(8.0 * d))
+                  draw_style_box(sb, rc)
+                  draw_rect(rc, Color(1.0, 0.69, 0.0) if ok else Color(0.35, 0.35, 0.35), false, 2.0 * d)
+                  txt(it[0], rc.position.x + 14.0 * d, rc.position.y + rc.size.y / 2.0 + 6.0 * d, 16.0, Color.WHITE if ok else Color.GRAY, 0)
+                  if it[1] != -1:
+                      txt("$" + str(price), rc.position.x + rc.size.x - 14.0 * d, rc.position.y + rc.size.y / 2.0 + 6.0 * d, 16.0, Color(0.43, 0.9, 0.35), 2)
+                  buy_hits.append([rc, it[1]])
+
+
+          func draw_score(w: float, h: float):
+              draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.65))
+              var l = w * 0.2
+              var t = h * 0.08
+              var r = w * 0.8
+              panel(Rect2(l, t, r - l, h * 0.84), Color(0.09, 0.12, 0.09, 0.95))
+              txt("SCOREBOARD   BLU " + str(main.score[0]) + " : " + str(main.score[1]) + " RED", w / 2.0, t + 32.0 * d, 18.0, Color(1.0, 0.69, 0.0), 1)
+              txt("PLAYER", l + 20.0 * d, t + 60.0 * d, 12.0, Color.GRAY, 0)
+              txt("K", r - 90.0 * d, t + 60.0 * d, 12.0, Color.GRAY, 2)
+              txt("D", r - 30.0 * d, t + 60.0 * d, 12.0, Color.GRAY, 2)
+              var y = t + 84.0 * d
+              for tm in 2:
+                  var col = Color(0.39, 0.71, 1.0) if tm == 0 else Color(1.0, 0.47, 0.39)
+                  if main.team == tm:
+                      txt("You", l + 20.0 * d, y, 14.0, Color.WHITE, 0)
+                      txt(str(main.kills), r - 90.0 * d, y, 14.0, Color.WHITE, 2)
+                      txt(str(main.deaths), r - 30.0 * d, y, 14.0, Color.WHITE, 2)
+                      y += 20.0 * d
+                  for b in main.bots:
+                      if b.team != tm:
+                          continue
+                      txt(b.display_name, l + 20.0 * d, y, 14.0, col if b.alive else Color.GRAY, 0)
+                      txt(str(b.kills), r - 90.0 * d, y, 14.0, col, 2)
+                      txt(str(b.deaths), r - 30.0 * d, y, 14.0, col, 2)
+                      y += 20.0 * d
+                  y += 10.0 * d
+              txt("Tap anywhere to close", w / 2.0, h * 0.9 - 8.0 * d, 12.0, Color.GRAY, 1)
+          EOF
+
+      - name: Export APK
         run: |
-          gradle assembleDebug --no-daemon
+          mkdir -p build
+          cd godot-game
+          godot --headless --import || true
+          godot --headless --export-debug "Android" ../build/vector-squad.apk
+          ls -la ../build
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cs-16-source-mobile-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: vector-squad-godot-apk
+          path: build/vector-squad.apk
